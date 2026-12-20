@@ -15,86 +15,39 @@
 
 ### 番剧时间轴与 AI 找番
 
-在 Kazumi 里找续作时，正篇、剧场版和短篇混在搜索结果里，很难一眼看出哪部是第二季。番映会识别别名和季数，把同一系列的正篇排在**番剧时间轴**上，剧场版和短篇单独列在下方。
+在 Kazumi 里找续作时，正篇、剧场版和短篇容易混在一起。番映会识别别名和季数，把同一系列的正篇排在**番剧时间轴**上。比如搜「我内心的糟糕念头」，就能找到《我心里危险的东西》。点「第 2 季」直接切换到续作，剧场版和短篇则列在下方。
 
-比如搜「我内心的糟糕念头」，也能找到《我心里危险的东西》。点时间轴上的「第 2 季」，海报、集数和开播日期就会切换到第二季，点「播放」即可观看。
+**AI 找番**支持[接入自己的模型 API](#启用-ai-找番)。忘了片名，可以直接问小映「女孩躲在纸箱里弹吉他，是哪部番？」有动画截图时，也可以点相机图标识别片名和集数。普通搜索和时间轴无需配置 AI。
 
-![按别名搜索，时间轴展示各季开播年月，下方单列短篇和剧场版](docs/screenshots/desktop-search.webp)
-
-忘了片名，可以打开 **AI 找番**，把记得的情节讲给小映听。比如「女孩躲在纸箱里弹吉他，是哪部番？」找到之后还能接着问「有类似的番吗？」
-
-小映可以[使用你自己的模型 API](#启用-ai-找番)。普通搜索和时间轴无需配置 AI。搜索结果可以按类型和年份筛选、按评分排序。手头只有一张动画截图时，可以点相机图标识别片名和集数。
-
-<p align="center">
-  <a href="docs/screenshots/mobile-search.webp"><img src="docs/screenshots/mobile-search.webp" width="32%" alt="手机端搜索与分季时间轴"></a>
-  <a href="docs/screenshots/mobile-ask.webp"><img src="docs/screenshots/mobile-ask.webp" width="32%" alt="向小映描述剧情或询问续作"></a>
-  <a href="docs/screenshots/mobile-ai-settings.webp"><img src="docs/screenshots/mobile-ai-settings.webp" width="32%" alt="AI 设置中的 API 地址、密钥和模型名称"></a>
-</p>
+![搜索结果按季度展示开播时间，剧场版和短篇单独列在关联作品里](docs/screenshots/desktop-search.webp)
 
 ### 多源弹幕
 
 [Kazumi 原版](https://github.com/Predidit/Kazumi#致谢)通过弹弹play 获取弹幕，但公开源码不包含原版的 API 密钥。为了让自己部署的站点也能直接看弹幕，我给番映的服务器版接入了**哔哩哔哩、巴哈姆特动画疯（Gamer）、Animeko 和爱奇艺**。
 
-播放正篇时，番映按作品和集数自动匹配，把各来源返回的弹幕按时间合并。弹幕列表会标出每条弹幕的来源，点击时间可以跳到对应片段。自动匹配有误时，可以在「弹幕 → 在线匹配」里手动选集。
+播放正篇时，番映按作品和集数自动匹配，把各来源的弹幕按时间合并。列表里能看到每条弹幕的来源，点击时间就能跳转。匹配有误时，可在「弹幕 → 在线匹配」里手动选集。
 
-![播放器右侧合并显示 Bilibili、Gamer、Animeko 和爱奇艺的示例弹幕](docs/screenshots/desktop-player.webp)
-
-图中用示例弹幕演示四个来源的合并效果。本机版可导入 XML 或 JSON 弹幕文件，使用弹弹play 在线匹配需另行配置密钥。
+![播放器右侧展示四个来源的示例弹幕，左下角提示第 1 集已自动换源](docs/screenshots/desktop-player.webp)
 
 ### 一键加源与自动换源
 
-打开「设置 → 视频源 → 规则仓库」，找到信任的规则，点「安装」就能启用。在「已安装」里可以调整视频源的顺序，或暂时停用某个源。
+打开「设置 → 视频源 → 规则仓库」，找到信任的规则，点「安装」就能启用。在「已安装」里可以调整顺序或停用某个源。
 
-启用多个视频源后，如果当前线路播放失败，服务器版会尝试从其他源匹配**同一集**，并保留播放进度。下图里，「海风放映室」未能播放第 1 集，播放器自动换到了「晴空剧场」的第 1 集。
+启用多个视频源后，当前线路播放失败时，服务器版会尝试从其他源匹配**同一集**，并保留播放进度。上图中，「海风放映室」播放失败，播放器就换到了「晴空剧场」，集数仍是第 1 集。
 
-<p align="center">
-  <a href="docs/screenshots/mobile-rules.webp"><img src="docs/screenshots/mobile-rules.webp" width="32%" alt="在规则仓库一键安装视频源"></a>
-  <a href="docs/screenshots/mobile-installed.webp"><img src="docs/screenshots/mobile-installed.webp" width="32%" alt="已安装的两个示例视频源均已启用"></a>
-  <a href="docs/screenshots/mobile-failover.webp"><img src="docs/screenshots/mobile-failover.webp" width="32%" alt="第 1 集切换到晴空剧场，播放器提示已自动换源"></a>
-</p>
+![规则仓库中已安装两个示例视频源，点击右侧的安装按钮可以添加新源](docs/screenshots/desktop-rules.webp)
 
-**番映不预装视频源，也不提供影片。** 图中的《海风来信》和视频源仅用于演示。你也可以[导入自己的规则或播放本地文件](#播放第一段视频)。
+**番映不预装视频源，也不提供影片。** 图中的《海风来信》是演示样片，视频源和弹幕均为示例数据。你也可以[导入自己的规则或播放本地文件](#播放第一段视频)。
 
 ### 首页推荐与多端适配
 
 「发现」页每天轮换当季新番、近期佳作、经典和冷门作品，尽量避开过去一周推荐过的番。「猜你喜欢」由浏览器根据番单和观看记录挑选，开启无痕模式后会暂停使用这些偏好。
 
-电脑上，简介和宽幅剧照并排显示。手机上，剧照放在片名上方，左右滑动就能切换推荐。界面有三种风格和八种主题色，播放器控件也会跟着换色。
+电脑上，简介与宽幅剧照并排显示，鼠标移到播放进度条就能预览画面。手机上可以左右滑动切换首页推荐，播放时横滑定位、长按变速。「外观与首页」提供三种界面风格和八种主题色。
 
-<p align="center">
-  <a href="docs/screenshots/desktop-home.webp"><img src="docs/screenshots/desktop-home.webp" width="75%" alt="电脑端首页的每日精选、AI 找番和片单"></a>
-  <a href="docs/screenshots/mobile-home.webp"><img src="docs/screenshots/mobile-home.webp" width="20%" alt="手机端纵向排列的每日精选与片单"></a>
-</p>
+![电脑端首页展示每日精选、AI 找番入口和片单](docs/screenshots/desktop-home.webp)
 
-电脑上把鼠标移到进度条就能预览画面，按 `←` / `→` 快退或快进，按 `N` 播放下一集。手机上横滑定位，长按临时倍速播放。播放器还支持外挂字幕和 Anime4K 超分，超分需要设备支持 WebGL 2。
-
-<details>
-<summary>放送时间表、作品详情与我的番单</summary>
-
-按放送日查看本周更新，打开详情查看分集、角色和讨论。把作品标为想看、在看或看过，还可以评分、写短评。下图使用「柔和圆角」和「樱花」主题色。
-
-<p align="center">
-  <a href="docs/screenshots/mobile-calendar.webp"><img src="docs/screenshots/mobile-calendar.webp" width="32%" alt="手机端按日期查看放送时间表"></a>
-  <a href="docs/screenshots/mobile-detail.webp"><img src="docs/screenshots/mobile-detail.webp" width="32%" alt="手机端查看作品评分、简介和剧集"></a>
-  <a href="docs/screenshots/mobile-shelf.webp"><img src="docs/screenshots/mobile-shelf.webp" width="32%" alt="手机端按追番状态和分类筛选番单"></a>
-</p>
-
-</details>
-
-<details>
-<summary>界面风格、倍速调节与播放手势</summary>
-
-在「设置 → 外观与首页」切换经典漫画、柔和圆角或简约直角。在「播放与手势」调整默认倍速、进度条预览和自动连播。
-
-<p align="center">
-  <a href="docs/screenshots/mobile-appearance.webp"><img src="docs/screenshots/mobile-appearance.webp" width="32%" alt="界面风格与八种主题色"></a>
-  <a href="docs/screenshots/mobile-speed.webp"><img src="docs/screenshots/mobile-speed.webp" width="32%" alt="手机播放器的倍速滑块与弹幕列表"></a>
-  <a href="docs/screenshots/mobile-settings.webp"><img src="docs/screenshots/mobile-settings.webp" width="32%" alt="播放与手势设置中的超分辨率、进度条预览和自动连播"></a>
-</p>
-
-</details>
-
-以上截图来自番映 v0.3.0，手机界面使用 Chrome 移动视口截取。点击图片可查看大图。
+以上截图来自番映 v0.3.0。[查看手机界面及更多截图](docs/screenshots/)
 
 ## 快速开始
 
@@ -123,6 +76,8 @@ npm start
 - **按片名选集**　在[规则仓库安装视频源](#一键加源与自动换源)，或在「设置 → 视频源 → 导入」粘贴 JSON、`kazumi://` 链接或规则文件网址。打开作品详情，点击「播放」即可匹配分集。
 
 匹配时，番映会把片名发送给已启用的来源。请仅使用有权访问的内容。想先试用规则功能，可以导入 [MDN 公开视频示例](test/fixtures/mdn-video.json)，在「打开视频」搜索 `multiple-video-formats`。
+
+本机版可以导入 XML 或 JSON 弹幕文件，使用弹弹play 在线匹配需要另行配置密钥。播放器支持外挂字幕和 Anime4K 超分，超分需要 WebGL 2。电脑上按 `←` / `→` 快退或快进，按 `N` 播放下一集。
 
 ## 启用 AI 找番
 
