@@ -1,11 +1,11 @@
 <div align="center">
   <img src="public/icon-192.png" width="92" alt="番映图标">
-  <h1>番映 FanYing</h1>
-  <p>在浏览器里找番、整理番单，接着看上次没看完的一集。</p>
-  <a href="#界面预览">界面预览</a> · <a href="#快速开始">快速开始</a> · <a href="#启用-ai-找番">AI 找番</a> · <a href="docs/deployment.md">自部署</a> · <a href="https://github.com/mzssbqd/FanYing/releases">下载源码</a> · <a href="docs/project-structure.md">开发导览</a>
+  <h1>番映 · Kazumi Web</h1>
+  <p>基于 <a href="https://github.com/Predidit/Kazumi">Kazumi</a> 开发的非官方 Web 番剧播放器</p>
+  <a href="#界面预览">界面预览</a> · <a href="#快速开始">快速开始</a> · <a href="#启用-ai-找番">AI 找番</a> · <a href="docs/deployment.md">自部署</a> · <a href="https://github.com/mzssbqd/kazumi-web/releases">下载源码</a> · <a href="docs/project-structure.md">开发导览</a>
 </div>
 
-番映可以在本机运行，也可以部署到自己的 HTTPS 站点，在电脑和手机之间同步观看进度。记得片名时，可以直接搜到想看的那一季。只记得一段剧情时，可以让「小映」帮你找。
+番映（FanYing）可以在本机运行，也可以部署到自己的 HTTPS 站点，在电脑和手机之间同步番单和观看进度。记得片名时，可以直接搜到想看的那一季。只记得一段剧情时，可以让「小映」帮你找。
 
 **番映不预装视频源，也不提供影片。** 可以直接播放本地文件，或[导入自己的视频源](#播放第一段视频)。普通搜索、每日精选和播放都可以独立使用，AI 找番需要另行启用。
 
@@ -74,8 +74,8 @@
 准备 [Node.js 24](https://nodejs.org/) 和 Git，在终端运行以下命令。
 
 ```sh
-git clone https://github.com/mzssbqd/FanYing.git
-cd FanYing
+git clone https://github.com/mzssbqd/kazumi-web.git
+cd kazumi-web
 npm ci
 npm run build
 npm start

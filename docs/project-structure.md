@@ -1,7 +1,7 @@
 # 项目结构
 
 ```text
-FanYing/
+kazumi-web/
 ├── package.json、package-lock.json    运行命令与锁定的依赖
 ├── index.html、vite.config.ts         网页入口、构建模式、静态资源与离线清单
 ├── src/

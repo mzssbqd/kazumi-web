@@ -611,7 +611,7 @@ function About() {
       <h2>播放环境</h2>
       <Diagnostics />
       <h2>项目与资料</h2>
-      <SourceLink href="https://github.com/mzssbqd/FanYing">番映 FanYing</SourceLink>
+      <SourceLink href="https://github.com/mzssbqd/kazumi-web">番映 FanYing</SourceLink>
       <SourceLink href="https://github.com/Predidit/Kazumi">Kazumi 原项目</SourceLink>
       <SourceLink href="https://github.com/Predidit/KazumiRules">KazumiRules</SourceLink>
       <SourceLink href="https://bgm.tv/">Bangumi 番组计划</SourceLink>
