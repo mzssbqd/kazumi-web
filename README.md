@@ -2,46 +2,71 @@
   <img src="public/icon-192.png" width="92" alt="番映图标">
   <h1>番映 · Kazumi Web</h1>
   <p>基于 <a href="https://github.com/Predidit/Kazumi">Kazumi</a> 开发的非官方 Web 番剧播放器</p>
-  <a href="#界面预览">界面预览</a> · <a href="#快速开始">快速开始</a> · <a href="#启用-ai-找番">AI 找番</a> · <a href="docs/deployment.md">自部署</a> · <a href="https://github.com/mzssbqd/kazumi-web/releases">下载源码</a> · <a href="docs/project-structure.md">开发导览</a>
+  <a href="#快速开始">快速开始</a> · <a href="docs/deployment.md">自部署</a> · <a href="#启用-ai-找番">配置 AI</a> · <a href="https://github.com/mzssbqd/kazumi-web/releases">下载源码</a> · <a href="docs/project-structure.md">开发导览</a>
 </div>
 
 在 iOS 上安装 Kazumi 有点麻烦。我想在 iPhone 和 iPad 上打开 Safari 就能追番，于是做了番映（FanYing）。
 
-把番映[部署到自己的服务器](docs/deployment.md)后，手机、平板和电脑共用一个网址，更新时也只需在服务器上操作一次。用同一账号登录，番单和观看进度会自动同步。电脑上没看完的那一集，换到手机就能接着看。
+把番映[部署到自己的服务器](docs/deployment.md)后，手机、平板和电脑共用一个网址，有了新版也只需在服务器上更新一次。用同一账号登录，番单和观看进度会自动同步。电脑上没看完的那一集，换到手机就能接着看。
 
-**番映不预装视频源，也不提供影片。** 可以直接播放本地文件，或[导入自己的视频源](#播放第一段视频)。普通搜索、每日精选和播放都可以独立使用，AI 找番需要另行启用。
+## Web 版的改进
 
-## 界面预览
+[番剧时间轴与 AI 找番](#番剧时间轴与-ai-找番) · [多源弹幕](#多源弹幕) · [一键加源与自动换源](#一键加源与自动换源) · [首页推荐与多端适配](#首页推荐与多端适配)
 
-### 每日精选
+### 番剧时间轴与 AI 找番
 
-「发现」页按北京时间每天更新，轮播当季新番、近期佳作、经典和冷门高分作品。「猜你喜欢」由浏览器根据番单和观看记录挑选。开启无痕模式后，首页暂停使用这些偏好。
+在 Kazumi 里找续作时，正篇、剧场版和短篇混在搜索结果里，很难一眼看出哪部是第二季。番映会识别别名和季数，把同一系列的正篇排在**番剧时间轴**上，剧场版和短篇单独列在下方。
 
-![电脑端每日精选、AI 找番入口和片单](docs/screenshots/desktop-home.webp)
+比如搜「我内心的糟糕念头」，也能找到《我心里危险的东西》。点时间轴上的「第 2 季」，海报、集数和开播日期就会切换到第二季，点「播放」即可观看。
 
-### 按片名和季度搜索
+![按别名搜索，时间轴展示各季开播年月，下方单列短篇和剧场版](docs/screenshots/desktop-search.webp)
 
-搜索「我内心的糟糕念头」，也能找到《我心里危险的东西》。点击季度可切换海报、集数和开播日期，剧场版和短篇列在下方。还可以按类型和年份筛选、按评分排序，或用动画截图识别片名与集数。
+忘了片名，可以打开 **AI 找番**，把记得的情节讲给小映听。比如「女孩躲在纸箱里弹吉他，是哪部番？」找到之后还能接着问「有类似的番吗？」
 
-![使用别名搜索，切换同一系列的季度并查看关联作品](docs/screenshots/desktop-search.webp)
-
-### 播放与续看
-
-从「继续观看」回到上次的时间点。鼠标移到进度条上可预览画面，点击弹幕列表的时间可跳到对应片段。有下一集时，点击播放键旁的「下一集」或按 `N` 即可切换。
-
-![番映电脑端播放器，展示弹幕列表、高能进度条和画面预览](docs/screenshots/desktop-player.webp)
-
-默认短按 `←` / `→` 快退或快进，长按临时切换倍速，松开恢复原速。手机上可以长按画面变速、横滑定位。播放器支持外挂字幕、弹幕和 Anime4K 超分，超分需要设备支持 WebGL 2。
-
-### 手机端与外观
-
-在首页滑动切换精选，按季度找番，或打开「AI 找番」描述记得的情节。点击图片可查看大图。
+小映可以[使用你自己的模型 API](#启用-ai-找番)。普通搜索和时间轴无需配置 AI。搜索结果可以按类型和年份筛选、按评分排序。手头只有一张动画截图时，可以点相机图标识别片名和集数。
 
 <p align="center">
-  <a href="docs/screenshots/mobile-home.webp"><img src="docs/screenshots/mobile-home.webp" width="32%" alt="手机端每日精选和片单"></a>
-  <a href="docs/screenshots/mobile-search.webp"><img src="docs/screenshots/mobile-search.webp" width="32%" alt="手机端搜索和分季切换"></a>
-  <a href="docs/screenshots/mobile-ask.webp"><img src="docs/screenshots/mobile-ask.webp" width="32%" alt="小映的 AI 找番对话与示例问题"></a>
+  <a href="docs/screenshots/mobile-search.webp"><img src="docs/screenshots/mobile-search.webp" width="32%" alt="手机端搜索与分季时间轴"></a>
+  <a href="docs/screenshots/mobile-ask.webp"><img src="docs/screenshots/mobile-ask.webp" width="32%" alt="向小映描述剧情或询问续作"></a>
+  <a href="docs/screenshots/mobile-ai-settings.webp"><img src="docs/screenshots/mobile-ai-settings.webp" width="32%" alt="AI 设置中的 API 地址、密钥和模型名称"></a>
 </p>
+
+### 多源弹幕
+
+[Kazumi 原版](https://github.com/Predidit/Kazumi#致谢)通过弹弹play 获取弹幕，但公开源码不包含原版的 API 密钥。为了让自己部署的站点也能直接看弹幕，我给番映的服务器版接入了**哔哩哔哩、巴哈姆特动画疯（Gamer）、Animeko 和爱奇艺**。
+
+播放正篇时，番映按作品和集数自动匹配，把各来源返回的弹幕按时间合并。弹幕列表会标出每条弹幕的来源，点击时间可以跳到对应片段。自动匹配有误时，可以在「弹幕 → 在线匹配」里手动选集。
+
+![播放器右侧合并显示 Bilibili、Gamer、Animeko 和爱奇艺的示例弹幕](docs/screenshots/desktop-player.webp)
+
+图中用示例弹幕演示四个来源的合并效果。本机版可导入 XML 或 JSON 弹幕文件，使用弹弹play 在线匹配需另行配置密钥。
+
+### 一键加源与自动换源
+
+打开「设置 → 视频源 → 规则仓库」，找到信任的规则，点「安装」就能启用。在「已安装」里可以调整视频源的顺序，或暂时停用某个源。
+
+启用多个视频源后，如果当前线路播放失败，服务器版会尝试从其他源匹配**同一集**，并保留播放进度。下图里，「海风放映室」未能播放第 1 集，播放器自动换到了「晴空剧场」的第 1 集。
+
+<p align="center">
+  <a href="docs/screenshots/mobile-rules.webp"><img src="docs/screenshots/mobile-rules.webp" width="32%" alt="在规则仓库一键安装视频源"></a>
+  <a href="docs/screenshots/mobile-installed.webp"><img src="docs/screenshots/mobile-installed.webp" width="32%" alt="已安装的两个示例视频源均已启用"></a>
+  <a href="docs/screenshots/mobile-failover.webp"><img src="docs/screenshots/mobile-failover.webp" width="32%" alt="第 1 集切换到晴空剧场，播放器提示已自动换源"></a>
+</p>
+
+**番映不预装视频源，也不提供影片。** 图中的《海风来信》和视频源仅用于演示。你也可以[导入自己的规则或播放本地文件](#播放第一段视频)。
+
+### 首页推荐与多端适配
+
+「发现」页每天轮换当季新番、近期佳作、经典和冷门作品，尽量避开过去一周推荐过的番。「猜你喜欢」由浏览器根据番单和观看记录挑选，开启无痕模式后会暂停使用这些偏好。
+
+电脑上，简介和宽幅剧照并排显示。手机上，剧照放在片名上方，左右滑动就能切换推荐。界面有三种风格和八种主题色，播放器控件也会跟着换色。
+
+<p align="center">
+  <a href="docs/screenshots/desktop-home.webp"><img src="docs/screenshots/desktop-home.webp" width="75%" alt="电脑端首页的每日精选、AI 找番和片单"></a>
+  <a href="docs/screenshots/mobile-home.webp"><img src="docs/screenshots/mobile-home.webp" width="20%" alt="手机端纵向排列的每日精选与片单"></a>
+</p>
+
+电脑上把鼠标移到进度条就能预览画面，按 `←` / `→` 快退或快进，按 `N` 播放下一集。手机上横滑定位，长按临时倍速播放。播放器还支持外挂字幕和 Anime4K 超分，超分需要设备支持 WebGL 2。
 
 <details>
 <summary>放送时间表、作品详情与我的番单</summary>
@@ -59,7 +84,7 @@
 <details>
 <summary>界面风格、倍速调节与播放手势</summary>
 
-「设置 → 外观与首页」提供经典漫画、柔和圆角、简约直角三种风格和八种主题色。播放器控件也会跟随主题色变化。
+在「设置 → 外观与首页」切换经典漫画、柔和圆角或简约直角。在「播放与手势」调整默认倍速、进度条预览和自动连播。
 
 <p align="center">
   <a href="docs/screenshots/mobile-appearance.webp"><img src="docs/screenshots/mobile-appearance.webp" width="32%" alt="界面风格与八种主题色"></a>
@@ -69,7 +94,7 @@
 
 </details>
 
-截图来自番映 v0.3.0，已启用可选的 AI 入口。手机界面使用 Chrome 移动视口截取，播放器展示本地样片和示例弹幕。
+以上截图来自番映 v0.3.0，手机界面使用 Chrome 移动视口截取。点击图片可查看大图。
 
 ## 快速开始
 
@@ -93,19 +118,17 @@ npm start
 
 ### 播放第一段视频
 
-1. 在「打开视频」选择本地文件，或输入有权访问的媒体地址。本地文件由浏览器直接读取。
-2. 需要按片名匹配分集时，进入「设置 → 视频源」导入可信规则，再从作品详情页点击「播放」。可在「选集」中切换来源。
-3. 想先试用规则功能，可以导入 [MDN 公开视频示例](test/fixtures/mdn-video.json)，在「打开视频」搜索 `multiple-video-formats`。
+- **本地文件**　在本机版的「打开视频」页面选择电脑上的视频文件。文件由浏览器直接读取。
+- **媒体地址**　在「打开视频」输入有权访问的媒体地址。
+- **按片名选集**　在[规则仓库安装视频源](#一键加源与自动换源)，或在「设置 → 视频源 → 导入」粘贴 JSON、`kazumi://` 链接或规则文件网址。打开作品详情，点击「播放」即可匹配分集。
 
-匹配分集时，番映会把片名发送给已启用的来源。配置多个来源后，服务器版会在播放失败时尝试匹配其他来源的同一集。请仅使用有权访问的内容。
+匹配时，番映会把片名发送给已启用的来源。请仅使用有权访问的内容。想先试用规则功能，可以导入 [MDN 公开视频示例](test/fixtures/mdn-video.json)，在「打开视频」搜索 `multiple-video-formats`。
 
 ## 启用 AI 找番
 
-只记得一段剧情时，可以打开首页的「AI 找番」，让小映帮你找。比如先问「女孩躲在纸箱里弹吉他，是哪部番？」，找到作品后再问「有类似的番吗？」
+启用后，可以从首页进入「AI 找番」与小映对话，也可以打开搜索框旁的 AI 开关，在普通搜索结果上方查看回答和继续追问。
 
-在搜索框打开 AI 开关，回答会出现在普通搜索结果上方，可以继续追问或收起。
-
-本机完成[快速开始](#快速开始)中的构建后，先停止正在运行的网页服务。在项目目录打开两个终端，分别运行以下命令。自部署用户请按[服务器 AI 配置](docs/deployment.md#启用-ai-找番)启动。
+按[本地运行步骤](#在电脑上本地运行)完成构建后，先停止正在运行的网页服务。在项目目录打开两个终端，分别运行以下命令。自部署用户请按[服务器 AI 配置](docs/deployment.md#启用-ai-找番)启动。
 
 ```sh
 # 终端一
