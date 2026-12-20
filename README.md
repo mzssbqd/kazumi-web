@@ -2,7 +2,7 @@
   <img src="public/icon-192.png" width="92" alt="番映图标">
   <h1>番映 · Kazumi Web</h1>
   <p>基于 <a href="https://github.com/Predidit/Kazumi">Kazumi</a> 开发的非官方 Web 番剧播放器</p>
-  <a href="#快速开始">快速开始</a> · <a href="docs/deployment.md">自部署</a> · <a href="#启用-ai-找番">配置 AI</a> · <a href="https://github.com/mzssbqd/kazumi-web/releases">下载源码</a> · <a href="docs/project-structure.md">开发导览</a>
+  <a href="#界面展示">界面展示</a> · <a href="#快速开始">快速开始</a> · <a href="docs/deployment.md">自部署</a> · <a href="#启用-ai-找番">配置 AI</a> · <a href="https://github.com/mzssbqd/kazumi-web/releases">下载源码</a> · <a href="docs/project-structure.md">开发导览</a>
 </div>
 
 在 iOS 上安装 Kazumi 有点麻烦。我想在 iPhone 和 iPad 上打开 Safari 就能追番，于是做了番映（FanYing）。
@@ -11,9 +11,9 @@
 
 ## Web 版的改进
 
-[番剧时间轴与 AI 找番](#番剧时间轴与-ai-找番) · [多源弹幕](#多源弹幕) · [一键加源与自动换源](#一键加源与自动换源) · [首页推荐与多端适配](#首页推荐与多端适配)
+[番剧时间轴与 AI 找番](#1-番剧时间轴与-ai-找番) · [多源弹幕](#2-多源弹幕) · [一键加源与自动换源](#3-一键加源与自动换源) · [首页推荐与多端适配](#4-首页推荐与多端适配)
 
-### 番剧时间轴与 AI 找番
+### 1. 番剧时间轴与 AI 找番
 
 在 Kazumi 里找续作时，正篇、剧场版和短篇容易混在一起。番映会识别别名和季数，把同一系列的正篇排在**番剧时间轴**上。比如搜「我内心的糟糕念头」，就能找到《我心里危险的东西》。点「第 2 季」直接切换到续作，剧场版和短篇则列在下方。
 
@@ -21,7 +21,7 @@
 
 ![搜索结果按季度展示开播时间，剧场版和短篇单独列在关联作品里](docs/screenshots/desktop-search.webp)
 
-### 多源弹幕
+### 2. 多源弹幕
 
 [Kazumi 原版](https://github.com/Predidit/Kazumi#致谢)通过弹弹play 获取弹幕，但公开源码不包含原版的 API 密钥。为了让自己部署的站点也能直接看弹幕，我给番映的服务器版接入了**哔哩哔哩、巴哈姆特动画疯（Gamer）、Animeko 和爱奇艺**。
 
@@ -29,17 +29,23 @@
 
 ![播放器右侧展示四个来源的示例弹幕，左下角提示第 1 集已自动换源](docs/screenshots/desktop-player.webp)
 
-### 一键加源与自动换源
+### 3. 一键加源与自动换源
 
-打开「设置 → 视频源 → 规则仓库」，找到信任的规则，点「安装」就能启用。在「已安装」里可以调整顺序或停用某个源。
+1. **安装视频源**　在「设置 → 视频源 → 规则仓库」找到信任的规则，点「安装」即可启用。
+2. **启用多个源**　在「已安装」里确认至少有两个源已启用，点右侧的「…」可以调整顺序。
+3. **自动换源**　当前线路播放失败时，服务器版会尝试从其他源匹配同一集，并保留播放进度。右图中，第 1 集已从「海风放映室」切换到「晴空剧场」。
 
-启用多个视频源后，当前线路播放失败时，服务器版会尝试从其他源匹配**同一集**，并保留播放进度。上图中，「海风放映室」播放失败，播放器就换到了「晴空剧场」，集数仍是第 1 集。
+<p align="center">
+  <a href="docs/screenshots/mobile-rules.webp"><img src="docs/screenshots/mobile-rules.webp" width="31%" alt="1. 在手机端规则仓库安装晴空剧场"></a>
+  <a href="docs/screenshots/mobile-installed.webp"><img src="docs/screenshots/mobile-installed.webp" width="31%" alt="2. 已安装并启用海风放映室和晴空剧场"></a>
+  <a href="docs/screenshots/mobile-failover.webp"><img src="docs/screenshots/mobile-failover.webp" width="31%" alt="3. 第 1 集切换到晴空剧场，播放器提示已自动换源"></a>
+</p>
 
-![规则仓库中已安装两个示例视频源，点击右侧的安装按钮可以添加新源](docs/screenshots/desktop-rules.webp)
+**番映不预装视频源，也不提供影片。** 图中的《海风来信》是演示样片，视频源和弹幕均为示例数据。你也可以[导入自己的规则](#播放第一段视频)或播放本地文件。
 
-**番映不预装视频源，也不提供影片。** 图中的《海风来信》是演示样片，视频源和弹幕均为示例数据。你也可以[导入自己的规则或播放本地文件](#播放第一段视频)。
+[查看电脑端规则仓库截图](docs/screenshots/desktop-rules.webp)
 
-### 首页推荐与多端适配
+### 4. 首页推荐与多端适配
 
 「发现」页每天轮换当季新番、近期佳作、经典和冷门作品，尽量避开过去一周推荐过的番。「猜你喜欢」由浏览器根据番单和观看记录挑选，开启无痕模式后会暂停使用这些偏好。
 
@@ -47,7 +53,33 @@
 
 ![电脑端首页展示每日精选、AI 找番入口和片单](docs/screenshots/desktop-home.webp)
 
-以上截图来自番映 v0.3.0。[查看手机界面及更多截图](docs/screenshots/)
+## 界面展示
+
+以下是番映 v0.3.0 的手机端界面，使用 Chrome 移动视口截取。点击图片可查看大图。
+
+### 每日精选、分季搜索与 AI 找番
+
+<p align="center">
+  <a href="docs/screenshots/mobile-home.webp"><img src="docs/screenshots/mobile-home.webp" width="31%" alt="发现页的每日精选和片单"></a>
+  <a href="docs/screenshots/mobile-search.webp"><img src="docs/screenshots/mobile-search.webp" width="31%" alt="搜索结果里的番剧时间轴"></a>
+  <a href="docs/screenshots/mobile-ask.webp"><img src="docs/screenshots/mobile-ask.webp" width="31%" alt="小映的 AI 找番对话入口"></a>
+</p>
+
+### 放送时间表、作品详情与我的番单
+
+<p align="center">
+  <a href="docs/screenshots/mobile-calendar.webp"><img src="docs/screenshots/mobile-calendar.webp" width="31%" alt="按日期查看本周放送的番剧"></a>
+  <a href="docs/screenshots/mobile-detail.webp"><img src="docs/screenshots/mobile-detail.webp" width="31%" alt="查看作品简介、剧集与评分"></a>
+  <a href="docs/screenshots/mobile-shelf.webp"><img src="docs/screenshots/mobile-shelf.webp" width="31%" alt="按观看状态和类型筛选番单"></a>
+</p>
+
+### 界面外观、倍速调节与播放设置
+
+<p align="center">
+  <a href="docs/screenshots/mobile-appearance.webp"><img src="docs/screenshots/mobile-appearance.webp" width="31%" alt="切换界面风格和主题色"></a>
+  <a href="docs/screenshots/mobile-speed.webp"><img src="docs/screenshots/mobile-speed.webp" width="31%" alt="在播放器中拖动滑块调整倍速"></a>
+  <a href="docs/screenshots/mobile-settings.webp"><img src="docs/screenshots/mobile-settings.webp" width="31%" alt="设置超分辨率、进度条预览和自动连播"></a>
+</p>
 
 ## 快速开始
 
@@ -73,7 +105,7 @@ npm start
 
 - **本地文件**　在本机版的「打开视频」页面选择电脑上的视频文件。文件由浏览器直接读取。
 - **媒体地址**　在「打开视频」输入有权访问的媒体地址。
-- **按片名选集**　在[规则仓库安装视频源](#一键加源与自动换源)，或在「设置 → 视频源 → 导入」粘贴 JSON、`kazumi://` 链接或规则文件网址。打开作品详情，点击「播放」即可匹配分集。
+- **按片名选集**　在[规则仓库安装视频源](#3-一键加源与自动换源)，或在「设置 → 视频源 → 导入」粘贴 JSON、`kazumi://` 链接或规则文件网址。打开作品详情，点击「播放」即可匹配分集。
 
 匹配时，番映会把片名发送给已启用的来源。请仅使用有权访问的内容。想先试用规则功能，可以导入 [MDN 公开视频示例](test/fixtures/mdn-video.json)，在「打开视频」搜索 `multiple-video-formats`。
 
