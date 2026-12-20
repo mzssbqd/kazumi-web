@@ -19,31 +19,19 @@
 
 **AI 找番**支持[接入自己的模型 API](#启用-ai-找番)。忘了片名，可以直接问小映「女孩躲在纸箱里弹吉他，是哪部番？」有动画截图时，也可以点相机图标识别片名和集数。普通搜索和时间轴无需配置 AI。
 
-![搜索结果按季度展示开播时间，剧场版和短篇单独列在关联作品里](docs/screenshots/desktop-search.webp)
-
 ### 2. 多源弹幕
 
 [Kazumi 原版](https://github.com/Predidit/Kazumi#致谢)通过弹弹play 获取弹幕，但公开源码不包含原版的 API 密钥。为了让自己部署的站点也能直接看弹幕，我给番映的服务器版接入了**哔哩哔哩、巴哈姆特动画疯（Gamer）、Animeko 和爱奇艺**。
 
 播放正篇时，番映按作品和集数自动匹配，把各来源的弹幕按时间合并。列表里能看到每条弹幕的来源，点击时间就能跳转。匹配有误时，可在「弹幕 → 在线匹配」里手动选集。
 
-![播放器右侧展示四个来源的示例弹幕，左下角提示第 1 集已自动换源](docs/screenshots/desktop-player.webp)
-
 ### 3. 一键加源与自动换源
 
 1. **安装视频源**　在「设置 → 视频源 → 规则仓库」找到信任的规则，点「安装」即可启用。
 2. **启用多个源**　在「已安装」里确认至少有两个源已启用，点右侧的「…」可以调整顺序。
-3. **自动换源**　当前线路播放失败时，服务器版会尝试从其他源匹配同一集，并保留播放进度。右图中，第 1 集已从「海风放映室」切换到「晴空剧场」。
+3. **自动换源**　当前线路播放失败时，服务器版会尝试从其他源匹配同一集，并保留播放进度。[查看手机端换源示例](#安装视频源与自动换源)
 
-<p align="center">
-  <a href="docs/screenshots/mobile-rules.webp"><img src="docs/screenshots/mobile-rules.webp" width="31%" alt="1. 在手机端规则仓库安装晴空剧场"></a>
-  <a href="docs/screenshots/mobile-installed.webp"><img src="docs/screenshots/mobile-installed.webp" width="31%" alt="2. 已安装并启用海风放映室和晴空剧场"></a>
-  <a href="docs/screenshots/mobile-failover.webp"><img src="docs/screenshots/mobile-failover.webp" width="31%" alt="3. 第 1 集切换到晴空剧场，播放器提示已自动换源"></a>
-</p>
-
-**番映不预装视频源，也不提供影片。** 图中的《海风来信》是演示样片，视频源和弹幕均为示例数据。你也可以[导入自己的规则](#播放第一段视频)或播放本地文件。
-
-[查看电脑端规则仓库截图](docs/screenshots/desktop-rules.webp)
+**番映不预装视频源，也不提供影片。** 你可以[导入自己的规则](#播放第一段视频)或播放本地文件。
 
 ### 4. 首页推荐与多端适配
 
@@ -51,13 +39,33 @@
 
 电脑上，简介与宽幅剧照并排显示，鼠标移到播放进度条就能预览画面。手机上可以左右滑动切换首页推荐，播放时横滑定位、长按变速。「外观与首页」提供三种界面风格和八种主题色。
 
-![电脑端首页展示每日精选、AI 找番入口和片单](docs/screenshots/desktop-home.webp)
-
 ## 界面展示
 
-以下是番映 v0.3.0 的手机端界面，使用 Chrome 移动视口截取。点击图片可查看大图。
+[电脑端](#电脑端) · [手机端](#手机端)
 
-### 每日精选、分季搜索与 AI 找番
+点击图片可查看大图。截图来自番映 v0.3.0，播放器使用演示样片《海风来信》，视频源和弹幕均为示例数据。
+
+### 电脑端
+
+#### 每日精选与番剧时间轴
+
+<p align="center">
+  <a href="docs/screenshots/desktop-home.webp"><img src="docs/screenshots/desktop-home.webp" width="52%" alt="电脑端首页的每日精选、AI 找番入口和片单"></a>
+  <a href="docs/screenshots/desktop-search.webp"><img src="docs/screenshots/desktop-search.webp" width="43%" alt="按别名搜索，查看各季开播时间和关联作品"></a>
+</p>
+
+#### 播放器与规则仓库
+
+<p align="center">
+  <a href="docs/screenshots/desktop-player.webp"><img src="docs/screenshots/desktop-player.webp" width="50%" alt="播放器右侧合并显示四个来源的弹幕，左下角提示已自动换源"></a>
+  <a href="docs/screenshots/desktop-rules.webp"><img src="docs/screenshots/desktop-rules.webp" width="45%" alt="规则仓库中已启用两个示例视频源，点击安装可添加新源"></a>
+</p>
+
+### 手机端
+
+以下截图使用 Chrome 移动视口截取。
+
+#### 每日精选、分季搜索与 AI 找番
 
 <p align="center">
   <a href="docs/screenshots/mobile-home.webp"><img src="docs/screenshots/mobile-home.webp" width="31%" alt="发现页的每日精选和片单"></a>
@@ -65,7 +73,7 @@
   <a href="docs/screenshots/mobile-ask.webp"><img src="docs/screenshots/mobile-ask.webp" width="31%" alt="小映的 AI 找番对话入口"></a>
 </p>
 
-### 放送时间表、作品详情与我的番单
+#### 放送时间表、作品详情与我的番单
 
 <p align="center">
   <a href="docs/screenshots/mobile-calendar.webp"><img src="docs/screenshots/mobile-calendar.webp" width="31%" alt="按日期查看本周放送的番剧"></a>
@@ -73,7 +81,15 @@
   <a href="docs/screenshots/mobile-shelf.webp"><img src="docs/screenshots/mobile-shelf.webp" width="31%" alt="按观看状态和类型筛选番单"></a>
 </p>
 
-### 界面外观、倍速调节与播放设置
+#### 安装视频源与自动换源
+
+<p align="center">
+  <a href="docs/screenshots/mobile-rules.webp"><img src="docs/screenshots/mobile-rules.webp" width="31%" alt="1. 在手机端规则仓库安装晴空剧场"></a>
+  <a href="docs/screenshots/mobile-installed.webp"><img src="docs/screenshots/mobile-installed.webp" width="31%" alt="2. 已安装并启用海风放映室和晴空剧场"></a>
+  <a href="docs/screenshots/mobile-failover.webp"><img src="docs/screenshots/mobile-failover.webp" width="31%" alt="3. 第 1 集切换到晴空剧场，播放器提示已自动换源"></a>
+</p>
+
+#### 界面外观、倍速调节与播放设置
 
 <p align="center">
   <a href="docs/screenshots/mobile-appearance.webp"><img src="docs/screenshots/mobile-appearance.webp" width="31%" alt="切换界面风格和主题色"></a>
