@@ -2,7 +2,8 @@
   <img src="public/icon-192.png" width="92" alt="番映图标">
   <h1>番映 FanYing</h1>
   <p>在浏览器里找番、整理番单，接着看上次没看完的一集。</p>
-  <p><strong><a href="https://watch.mzssbqd.com/">在线体验番映 ↗</a></strong>　无需登录，安装视频源后即可观看。</p>
+  <h3><a href="https://watch.mzssbqd.com/">在线体验番映 ↗</a></h3>
+  <p>无需登录，安装视频源后即可观看。<br><strong>在线体验站仅供学习交流，禁止商用。</strong></p>
   <a href="#界面预览">界面预览</a> · <a href="#快速开始">快速开始</a> · <a href="#启用-ai-找番">AI 找番</a> · <a href="docs/deployment.md">自部署</a> · <a href="https://github.com/mzssbqd/FanYing/releases">下载源码</a> · <a href="docs/project-structure.md">开发导览</a>
 </div>
 
