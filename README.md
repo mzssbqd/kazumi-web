@@ -15,9 +15,9 @@
 
 ### 1. 番剧时间轴与 AI 找番
 
-在 Kazumi 里找续作时，正篇、剧场版和短篇容易混在一起。番映会识别别名和季数，把同一系列的正篇排在**番剧时间轴**上。比如搜「我内心的糟糕念头」，就能找到《我心里危险的东西》。点「第 2 季」直接切换到续作，剧场版和短篇则列在下方。
+番映能识别别名和季数，把同一系列的正篇、短篇、OVA 和剧场版按首播日期排在**同一条番剧时间轴**上。比如搜「我内心的糟糕念头」，就能找到《我心里危险的东西》。点「第 2 季」切换到续作，点旁边的「剧场版」就能查看电影。系列较长时，可以左右滑动或用箭头翻页。
 
-[![搜索「我内心的糟糕念头」后，番剧时间轴按季列出正篇，下方单列短篇和剧场版](docs/screenshots/desktop-search.webp)](docs/screenshots/desktop-search.webp)
+[![《我心里危险的东西》的时间轴依次列出第 1 季、推危短篇、第 2 季、剧场版和第 3 季，当前选中第 2 季](docs/screenshots/desktop-search.webp)](docs/screenshots/desktop-search.webp)
 
 **AI 找番**支持[接入自己的模型 API](#启用-ai-找番)。忘了片名，可以直接问[小映](docs/screenshots/mobile-ask.webp)「女孩躲在纸箱里弹吉他，是哪部番？」有动画截图时，也可以点相机图标识别片名和集数。普通搜索和时间轴无需配置 AI。
 
@@ -27,7 +27,9 @@
 
 播放正篇时，番映按作品和集数自动匹配，把各来源的弹幕按时间合并。列表里能看到每条弹幕的来源，点击时间就能跳转。匹配有误时，可在「弹幕 → 在线匹配」里手动选集。
 
-[![《海风来信》播放器右侧按时间合并四个来源的示例弹幕，进度条上方显示高能曲线](docs/screenshots/desktop-player.webp)](docs/screenshots/desktop-player.webp)
+[![《夏目友人帐》第 1 集共加载 11,253 条弹幕，右侧列表显示筛选后的 10,450 条，进度条上方显示高能曲线](docs/screenshots/desktop-player.webp)](docs/screenshots/desktop-player.webp)
+
+以《夏目友人帐》第 1 集为例，截图时从哔哩哔哩、爱奇艺和 Animeko 共加载了 **11,253 条弹幕**。去重并应用屏蔽词后，右侧列表保留了 **10,450 条**。演示画面使用[第一集官方剧照](https://www.natsume-anime.jp/introduction/series1)。
 
 进度条上的高能曲线显示各段的弹幕密度。关闭画面弹幕后仍可查看曲线。个别来源暂时不可用时，已加载的弹幕会保留。断网后恢复连接，播放器会重试中断的自动匹配。
 
@@ -39,7 +41,7 @@
 
 [![规则仓库中已安装海风放映室和晴空剧场，点右侧的「安装」可添加其他视频源](docs/screenshots/desktop-rules.webp)](docs/screenshots/desktop-rules.webp)
 
-**番映不预装视频源，也不提供影片。** 截图中的《海风来信》是演示样片，视频源和弹幕均为示例数据。你可以[导入自己的规则](#播放第一段视频)或播放本地文件。
+**番映不预装视频源，也不提供影片。** 你可以[导入自己的规则](#播放第一段视频)或播放本地文件。
 
 ### 4. 首页推荐与多端适配
 
@@ -61,7 +63,7 @@
 
 ## 界面展示
 
-点击图片可查看大图。个人主页截图来自番映 v0.4.0，账号和观看记录均为示例。其余截图来自 v0.3.0。
+截图均来自番映 v0.4.0，点击可查看大图。账号、观看记录和视频源均为示例。
 
 ### 电脑端
 
@@ -74,8 +76,8 @@
 #### 每日精选、分季搜索与 AI 找番
 
 <p align="center">
-  <a href="docs/screenshots/mobile-home.webp"><img src="docs/screenshots/mobile-home.webp" width="31%" alt="发现页的每日精选和片单"></a>
-  <a href="docs/screenshots/mobile-search.webp"><img src="docs/screenshots/mobile-search.webp" width="31%" alt="搜索结果里的番剧时间轴"></a>
+  <a href="docs/screenshots/mobile-home.webp"><img src="docs/screenshots/mobile-home.webp" width="31%" alt="发现页的每日精选、AI 找番入口和继续观看"></a>
+  <a href="docs/screenshots/mobile-search.webp"><img src="docs/screenshots/mobile-search.webp" width="31%" alt="在手机端时间轴上选中《我心里危险的东西》剧场版"></a>
   <a href="docs/screenshots/mobile-ask.webp"><img src="docs/screenshots/mobile-ask.webp" width="31%" alt="小映的 AI 找番对话入口"></a>
 </p>
 
