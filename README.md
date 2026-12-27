@@ -17,13 +17,17 @@
 
 在 Kazumi 里找续作时，正篇、剧场版和短篇容易混在一起。番映会识别别名和季数，把同一系列的正篇排在**番剧时间轴**上。比如搜「我内心的糟糕念头」，就能找到《我心里危险的东西》。点「第 2 季」直接切换到续作，剧场版和短篇则列在下方。
 
-**AI 找番**支持[接入自己的模型 API](#启用-ai-找番)。忘了片名，可以直接问小映「女孩躲在纸箱里弹吉他，是哪部番？」有动画截图时，也可以点相机图标识别片名和集数。普通搜索和时间轴无需配置 AI。
+[![搜索「我内心的糟糕念头」后，番剧时间轴按季列出正篇，下方单列短篇和剧场版](docs/screenshots/desktop-search.webp)](docs/screenshots/desktop-search.webp)
+
+**AI 找番**支持[接入自己的模型 API](#启用-ai-找番)。忘了片名，可以直接问[小映](docs/screenshots/mobile-ask.webp)「女孩躲在纸箱里弹吉他，是哪部番？」有动画截图时，也可以点相机图标识别片名和集数。普通搜索和时间轴无需配置 AI。
 
 ### 2. 多源弹幕
 
 [Kazumi 原版](https://github.com/Predidit/Kazumi#致谢)通过弹弹play 获取弹幕，但公开源码不包含原版的 API 密钥。为了让自己部署的站点也能直接看弹幕，我给番映的服务器版接入了**哔哩哔哩、巴哈姆特动画疯（Gamer）、Animeko 和爱奇艺**。
 
 播放正篇时，番映按作品和集数自动匹配，把各来源的弹幕按时间合并。列表里能看到每条弹幕的来源，点击时间就能跳转。匹配有误时，可在「弹幕 → 在线匹配」里手动选集。
+
+[![《海风来信》播放器右侧按时间合并四个来源的示例弹幕，进度条上方显示高能曲线](docs/screenshots/desktop-player.webp)](docs/screenshots/desktop-player.webp)
 
 进度条上的高能曲线显示各段的弹幕密度。关闭画面弹幕后仍可查看曲线。个别来源暂时不可用时，已加载的弹幕会保留。断网后恢复连接，播放器会重试中断的自动匹配。
 
@@ -33,13 +37,17 @@
 2. **启用多个源**　在「已安装」里确认至少有两个源已启用，点右侧的「…」可以调整顺序。
 3. **自动换源**　当前线路播放失败时，服务器版会尝试从其他源匹配同一集，并保留播放进度、手选弹幕和外挂字幕。[查看手机端换源示例](#安装视频源与自动换源)
 
-**番映不预装视频源，也不提供影片。** 你可以[导入自己的规则](#播放第一段视频)或播放本地文件。
+[![规则仓库中已安装海风放映室和晴空剧场，点右侧的「安装」可添加其他视频源](docs/screenshots/desktop-rules.webp)](docs/screenshots/desktop-rules.webp)
+
+**番映不预装视频源，也不提供影片。** 截图中的《海风来信》是演示样片，视频源和弹幕均为示例数据。你可以[导入自己的规则](#播放第一段视频)或播放本地文件。
 
 ### 4. 首页推荐与多端适配
 
 「发现」页每天轮换当季新番、近期佳作、经典和冷门作品，尽量避开过去一周推荐过的番。「猜你喜欢」由浏览器根据番单和观看记录挑选，开启无痕模式后会暂停使用这些偏好。
 
-电脑上，简介与宽幅剧照并排显示，鼠标移到播放进度条就能预览画面。手机上可以左右滑动切换首页推荐，播放时横滑定位、长按变速。「外观与首页」提供三种界面风格和八种主题色。
+[![电脑端「发现」页并排展示每日精选的简介和剧照，下方是 AI 找番入口和片单](docs/screenshots/desktop-home.webp)](docs/screenshots/desktop-home.webp)
+
+电脑上，简介与宽幅剧照并排显示，鼠标移到播放进度条就能预览画面。在[手机端首页](#每日精选分季搜索与-ai-找番)可以左右滑动切换推荐，播放时横滑定位、长按变速。「外观与首页」提供三种界面风格和八种主题色。
 
 在 iPhone 上，右下角的全屏按钮会打开系统播放器。要同时看到视频、网页弹幕和高能曲线，请从播放器菜单选择「网页横屏」。
 
@@ -47,33 +55,21 @@
 
 在自部署的账号版中，点电脑右上角的头像或手机底栏的「我的」打开**追番手帐**。最近观看列出最多六部番剧，点封面就能接着看。想找某天看过的那一集，可以在「观看足迹」里点带圆点的日期。收藏海报、评分和短评也在同一页。
 
-点封面右上角的「主页样式」可切换到**海风展柜**或**屋顶放映室**。浏览器会为每个账号记住上次选择。
+[![演示账号的追番手帐，左侧是观看足迹日历，右侧是最近观看、我的收藏、评分与短评](docs/screenshots/desktop-journal.webp)](docs/screenshots/desktop-journal.webp)
+
+点封面右上角的「主页样式」可切换到**海风展柜**或**屋顶放映室**。浏览器会为每个账号记住上次选择。[对比手机端三种样式](#追番手帐海风展柜与屋顶放映室)
 
 ## 界面展示
 
-[电脑端](#电脑端) · [手机端](#手机端)
-
-点击图片可查看大图。截图来自番映 v0.3.0，播放器使用演示样片《海风来信》，视频源和弹幕均为示例数据。
+点击图片可查看大图。个人主页截图来自番映 v0.4.0，账号和观看记录均为示例。其余截图来自 v0.3.0。
 
 ### 电脑端
 
-#### 每日精选与番剧时间轴
-
-<p align="center">
-  <a href="docs/screenshots/desktop-home.webp"><img src="docs/screenshots/desktop-home.webp" width="52%" alt="电脑端首页的每日精选、AI 找番入口和片单"></a>
-  <a href="docs/screenshots/desktop-search.webp"><img src="docs/screenshots/desktop-search.webp" width="43%" alt="按别名搜索，查看各季开播时间和关联作品"></a>
-</p>
-
-#### 播放器与规则仓库
-
-<p align="center">
-  <a href="docs/screenshots/desktop-player.webp"><img src="docs/screenshots/desktop-player.webp" width="50%" alt="播放器右侧合并显示四个来源的弹幕，左下角提示已自动换源"></a>
-  <a href="docs/screenshots/desktop-rules.webp"><img src="docs/screenshots/desktop-rules.webp" width="45%" alt="规则仓库中已启用两个示例视频源，点击安装可添加新源"></a>
-</p>
+[每日精选](docs/screenshots/desktop-home.webp) · [番剧时间轴](docs/screenshots/desktop-search.webp) · [多源弹幕](docs/screenshots/desktop-player.webp) · [规则仓库](docs/screenshots/desktop-rules.webp) · [追番手帐](docs/screenshots/desktop-journal.webp)
 
 ### 手机端
 
-以下截图使用 Chrome 移动视口截取。
+以下截图使用浏览器模拟手机屏幕截取。
 
 #### 每日精选、分季搜索与 AI 找番
 
@@ -105,6 +101,14 @@
   <a href="docs/screenshots/mobile-appearance.webp"><img src="docs/screenshots/mobile-appearance.webp" width="31%" alt="切换界面风格和主题色"></a>
   <a href="docs/screenshots/mobile-speed.webp"><img src="docs/screenshots/mobile-speed.webp" width="31%" alt="在播放器中拖动滑块调整倍速"></a>
   <a href="docs/screenshots/mobile-settings.webp"><img src="docs/screenshots/mobile-settings.webp" width="31%" alt="设置超分辨率、进度条预览和自动连播"></a>
+</p>
+
+#### 追番手帐、海风展柜与屋顶放映室
+
+<p align="center">
+  <a href="docs/screenshots/mobile-journal.webp"><img src="docs/screenshots/mobile-journal.webp" width="31%" alt="追番手帐以两列显示最近观看的六部番剧和播放进度"></a>
+  <a href="docs/screenshots/mobile-coast.webp"><img src="docs/screenshots/mobile-coast.webp" width="31%" alt="海风展柜在海边列车封面下展示收藏海报"></a>
+  <a href="docs/screenshots/mobile-night.webp"><img src="docs/screenshots/mobile-night.webp" width="31%" alt="屋顶放映室在夜景封面下横向展示可续播的番剧"></a>
 </p>
 
 ## 快速开始
