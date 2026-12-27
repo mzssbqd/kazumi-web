@@ -140,7 +140,8 @@ function Player() {
       />
       <Range label="长按倍速" name="holdSpeed" {...speedRange} unit="×" />
       <Range label="快进与快退" name="seek" min={1} max={90} unit=" 秒" />
-      <Range label="隐藏控制栏" name="controls" min={1} max={12} unit=" 秒" />
+      <Range label="隐藏控制栏" name="controls" min={1} max={12} unit=" 秒"
+        hint="轻点画面收起控件，轻点画面底部或从底部上滑可重新显示。" />
       <Range label="默认音量" name="volume" min={0} max={1} step={0.05} />
       <Flag label="静音" name="muted" />
     </>

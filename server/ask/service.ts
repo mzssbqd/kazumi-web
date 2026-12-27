@@ -4,7 +4,7 @@ import { dirname } from 'node:path'
 import { APICallError } from 'ai'
 import { chatModel, testConnection } from './provider.ts'
 import { readQuestion, socketPath } from '../ask-api.ts'
-import { answer } from './answer.ts'
+import { answer, type ContinueTimeline } from './answer.ts'
 
 process.umask(0o077)
 mkdirSync(dirname(socketPath), { recursive: true, mode: 0o700 })
@@ -38,11 +38,29 @@ createServer(async (req, res) => {
     }
     const body = await readQuestion(req)
     if (!body) return fail(400, '无效问题')
-    const result = await answer(body.question, signal, model, body.history)
+    const stream = body.timeline && req.headers.accept === 'text/event-stream'
+    let more: ContinueTimeline | undefined
+    const result = await answer(body.question, signal, model, body.history, undefined, body.timeline,
+      stream ? next => { more = next } : undefined)
     console.info('ask', result.status, Date.now() - start, result.usage)
-    res.end(JSON.stringify(result))
+    if (!more) return res.end(JSON.stringify(result))
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8')
+    const send = (data: unknown) => res.write('data: ' + JSON.stringify(data) + '\n\n')
+    send({ answer: result })
+    // The initial answer retains its own deadline. Later batches are
+    // cancellable independently and have per-page / per-model deadlines.
+    for await (const shows of more(controller.signal)) {
+      if (controller.signal.aborted) return
+      send({ shows })
+    }
+    send({ done: true })
+    res.end()
   } catch (error) {
     if (controller.signal.aborted) return
+    if (res.headersSent) {
+      console.warn('timeline', error instanceof Error ? error.name : 'error')
+      return res.end('data: {"partial":true}\n\n')
+    }
     console.warn('ask', Date.now() - start, signal.aborted ? 'timeout' : error instanceof Error ? error.name : 'error')
     if (APICallError.isInstance(error)) {
       if (error.statusCode === 401 || error.statusCode === 403) return fail(422, '认证失败，请检查 API Key 和模型权限')

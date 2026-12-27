@@ -169,7 +169,7 @@ export async function checkDav(visit, cloud) {
     assert.equal(await dialog.getByRole('button', { name: /上传|创建远程备份/ }).count(), 0)
     await button('合并到网站账号').click()
     await panel.getByText('已合并，资料将参与网站账号同步', { exact: true }).waitFor()
-    assert.deepEqual(await recent(), ['原版快照', '其他设备', '模拟远端'])
+    assert.deepEqual(await recent(), ['原版快照', '其他设备', '模拟远端', '模拟本机'])
     assert.deepEqual(calls, ['read', 'read', 'read', 'write', 'read', 'write', 'read', 'read', 'snapshot'])
     await checkStorage()
 

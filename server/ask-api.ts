@@ -31,13 +31,15 @@ async function readBody(req: IncomingMessage) {
   }
 }
 
-function questionFrom(data: any) {
-  if (typeof data?.question !== 'string' || Object.keys(data).some(k => k !== 'question' && k !== 'history')) return
+function questionFrom(data: any): { question: string; history?: Turn[]; timeline?: boolean } | undefined {
+  if (typeof data?.question !== 'string' || Object.keys(data).some(k => k !== 'question' && k !== 'history' && k !== 'timeline')) return
   const question = data.question.trim()
   if (!question || question.length > 240) return
-  if (data.history === undefined) return { question }
+  if (data.timeline !== undefined && (data.timeline !== true || data.history?.length)) return
+  const timeline = data.timeline === true
+  if (data.history === undefined) return { question, ...(timeline && { timeline }) }
   if (Array.isArray(data.history) && data.history.length <= 3 && data.history.every(validTurn))
-    return { question, history: data.history as Turn[] }
+    return { question, ...(timeline && { timeline }), history: data.history as Turn[] }
 }
 
 export async function readQuestion(req: IncomingMessage) {
@@ -88,22 +90,28 @@ export function gateAsk(profileDir?: string) {
     if (++bucket.count > 8) return fail(429, '检索过于频繁，请稍后再试')
 
     // Only this request's credential crosses the private socket. Keep it out of prompts and history.
+    const stream = !testing && 'timeline' in body && body.timeline === true && req.headers.accept === 'text/event-stream'
     const upstream = request({
       socketPath, method: 'POST', path: testing ? '/test' : '/ask',
       headers: {
+        ...(stream && { accept: 'text/event-stream' }),
         authorization: 'Bearer ' + config.key,
         'x-ai-base': config.baseURL,
         'x-ai-model': encodeURIComponent(config.model),
       },
-      signal: AbortSignal.timeout(15500),
+      timeout: stream ? 20000 : 15500,
     }, reply => {
       res.statusCode = reply.statusCode || 502
+      if (stream && reply.headers['content-type']?.startsWith('text/event-stream'))
+        res.setHeader('Content-Type', 'text/event-stream; charset=utf-8')
       reply.on('error', () => res.destroy())
       reply.pipe(res)
     })
+    upstream.on('timeout', () => upstream.destroy(Error('AI timeout')))
     res.on('close', () => upstream.destroy())
     upstream.on('error', () => {
-      if (!res.destroyed && !res.headersSent) fail(503, 'AI 检索暂时不可用，请试试普通搜索')
+      if (res.headersSent) res.destroy()
+      else if (!res.destroyed) fail(503, 'AI 检索暂时不可用，请试试普通搜索')
     })
     upstream.end(JSON.stringify(body))
   }

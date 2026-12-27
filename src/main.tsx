@@ -1,4 +1,4 @@
-import { useData } from './data/request.ts'
+import { ServerCapabilities, useData, type Capabilities } from './data/request.ts'
 import { siteName } from './data/brand.ts'
 import { accents, cloud, styles } from './data/prefs.ts'
 import { useContext, useEffect, useState, useLayoutEffect, useRef } from 'react'
@@ -80,9 +80,9 @@ function Navigation({ page, term, ai }: { page: string; term: string; ai: boolea
   }, [])
   const active = (n: string) => (page === n ? 'page' : undefined)
   const center = cloud && (
-    <a aria-current={active('my')} href="#/my" aria-label="个人中心">
+    <a aria-current={active('my')} href="#/my" aria-label="我的主页">
       <CircleUserRound size={21} aria-hidden />
-      个人中心
+      我的
     </a>
   )
   return (
@@ -180,7 +180,7 @@ function Navigation({ page, term, ai }: { page: string; term: string; ai: boolea
   )
 }
 function App() {
-  const capabilities = useData<{ ai?: boolean }>('capabilities', {}, import.meta.env.MODE !== 'sites', 5000)
+  const capabilities = useData<Capabilities>('capabilities', {}, import.meta.env.MODE !== 'sites', 5000)
   const ai = capabilities.loading ? undefined : !!capabilities.data?.ai
   const [path, set] = useState(start)
   const [page, raw = ''] = path.split('?')
@@ -248,13 +248,15 @@ function App() {
         {name === 'home' ? (
           <Home ai={ai} />
         ) : (
-          <Pages
-            key={player || name === 'shelf' || name === 'search' ? path : page}
-            ai={ai}
-            page={name}
-            id={Number(id)}
-            params={new URLSearchParams(raw)}
-          />
+          <ServerCapabilities.Provider value={capabilities}>
+            <Pages
+              key={player || name === 'shelf' || name === 'search' ? path : page}
+              ai={ai}
+              page={name}
+              id={Number(id)}
+              params={new URLSearchParams(raw)}
+            />
+          </ServerCapabilities.Provider>
         )}
       </main>
       {!player && (

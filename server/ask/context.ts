@@ -2,7 +2,7 @@ import { index, normalize, type Show } from '../../src/data/model.ts'
 import type { Turn } from '../ask-api.ts'
 import { publicCatalog } from '../hosting.ts'
 import { metadata } from '../metadata.ts'
-import { seriesFor, type Series } from './series.ts'
+import { seriesFor, type Lookup, type Series } from './series.ts'
 import { matches, project, recommend, retrieve, type Candidate, type Query } from './retrieve.ts'
 
 type Episode = { ep?: number; sort: number; airdate?: string }
@@ -25,7 +25,7 @@ function row(s: Show, n: number): Candidate {
   return { show, source: show, evidence: 'E' + n }
 }
 
-export async function contextFor(query: Query, history: Turn[], signal: AbortSignal, load = publicCatalog, overview = false): Promise<Context> {
+export async function contextFor(query: Query, history: Turn[], signal: AbortSignal, load = publicCatalog, overview = false, lookup?: Lookup): Promise<Context> {
   const empty = { rows: [], offline: false }
   if (query.intent === 'chat') return empty
   const search = !query.intent || query.intent === 'search'
@@ -51,7 +51,7 @@ export async function contextFor(query: Query, history: Turn[], signal: AbortSig
     // Rebuild facts from the catalogue, never from a title, URL or date supplied by chat history.
     const prior = reference && !query.title ? index.get(reference.id) ?? await detail(reference.id) : undefined
     const title = query.title || prior?.title
-    const series = title && (overview || search || query.season || (query.intent === 'discuss' && query.title))
+    const series = lookup ? lookup.series : title && (overview || search || query.season || (query.intent === 'discuss' && query.title))
       ? await seriesFor(title, signal, load) : undefined
     if (series) {
       const targets = query.season ? series.main.filter(entry => entry.season === query.season)
@@ -61,6 +61,14 @@ export async function contextFor(query: Query, history: Turn[], signal: AbortSig
       current = { rows, offline: series.partial, series }
       if (!targets.length) return { ...current, missingSeason: query.season }
       if (search || overview || query.intent === 'discuss') return current
+    } else if (lookup?.candidates.length && !query.season) {
+      const matchesQuery = lookup.candidates.filter(s => matches(s, query))
+      // Include the original show in the five verifiable cards even if the
+      // tag search ranked newer releases ahead of it.
+      const key = normalize(title ?? '')
+      const first = matchesQuery.find(s => s.kind === 'TV' && normalize(s.title).endsWith(key) && index.has(s.id))
+      const cards = first ? [first, ...matchesQuery.filter(s => s.id !== first.id)] : matchesQuery
+      return { rows: cards.slice(0, 5).map((s, i) => row(s, i + 1)), offline: false }
     } else if (prior && !query.season) {
       current = { rows: [row(prior, 1)], offline: false }
     } else if (search) {

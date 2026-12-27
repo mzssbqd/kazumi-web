@@ -87,6 +87,13 @@ const film = { ...first, id: 515869, title: '剧场版 ' + title, kind: '剧场�
 const searchRequests = []
 function searchFixture(query) {
   searchRequests.push(query)
+  // The small public catalog sends the original query without expanding the alias.
+  if (query.q === 'jojo' || query.q === 'JOJO的奇妙冒险') {
+    const items = ['', '星尘斗士', '星尘斗士 埃及篇', '不灭钻石', '黄金之风', '石之海', '石之海 第2部分',
+      '石之海 第3部分', '总集篇'].map((name, i) => ({ ...first, id: 990100 + i,
+        title: ['JOJO的奇妙冒险', name].filter(Boolean).join(' '), date: String(2012 + i) + '-01-01' }))
+    return { total: items.length, items }
+  }
   if (query.q === title && query.year === '2024') return { total: 1, items: [subject] }
   if (query.q === '我内心的糟糕念头 S2') return { total: 2, items: [subject, second] }
   if (query.q === title)
@@ -119,6 +126,7 @@ const apiRequests = []
 let enableAsk = false
 let hasKey = false
 const askRequests = []
+let timelineFixture
 const writes = [],
   uploads = []
 const devices = []
@@ -185,6 +193,10 @@ site.on('request', async (req, res) => {
     if (data.op === 'delete') hasKey = false
     res.setHeader('Content-Type', 'application/json')
     return res.end(JSON.stringify({ configured: hasKey, model: 'example/model', baseURL: 'https://models.example.org/v1' }))
+  }
+  if (action === 'ask' && timelineFixture) {
+    res.setHeader('Content-Type', 'application/json')
+    return timelineFixture(data, res, req.headers.accept)
   }
   if (action === 'ask') askRequests.push(data)
   if (action === 'webdav' && data.op === 'write') uploads.push(data)
@@ -270,7 +282,8 @@ async function prepare(browser, viewport) {
   })
   await ctx.addInitScript(() => {
     if (!localStorage.getItem('kazumi:prefs'))
-      localStorage.setItem('kazumi:prefs', JSON.stringify({ cacheCovers: false }))
+      // Start muted before autoplay. A background WebKit session may have no audio output.
+      localStorage.setItem('kazumi:prefs', JSON.stringify({ cacheCovers: false, muted: true }))
   })
   const page = await ctx.newPage()
   const errors = [],
@@ -564,6 +577,155 @@ async function testAsk({ page, go }) {
     enableAsk = false
   }
 }
+async function testTimelineSearch({ page, go }) {
+  enableAsk = true
+  hasKey = true
+  const gate = Promise.withResolvers()
+  const held = Promise.withResolvers()
+  const seen = []
+  const timeline = [
+    { ...first, id: 23161, title: '伪物语', date: '2012-01-07' },
+    { ...first, id: 1671, title: '化物语', date: '2009-07-03' },
+    { ...film, id: 7707, title: '剧场版 伤物语 铁血篇', date: '2016-01-08' },
+    { ...first, id: 990988, title: '物语系列 番外 OVA', kind: 'OVA', date: '2018-03-01' },
+  ]
+  timelineFixture = async (body, res) => {
+    seen.push(body)
+    if (body.question === '物语系列') await gate.promise
+    if (body.question === '高达') await held.promise
+    if (body.question === 'jojo') return res.writeHead(504).end(JSON.stringify({ error: '模型超时' }))
+    res.end(JSON.stringify({ reply: '按日期整理好了。', items: [], timeline }))
+  }
+  try {
+    await go('search')
+    const field = page.locator('#query')
+    const toggle = page.getByRole('switch', { name: 'AI 检索' })
+    const search = async term => { await field.fill(term); await field.press('Enter') }
+    await toggle.click()
+    await search('物语系列')
+    await page.locator('.ask-loading').waitFor()
+    const ordinary = page.locator('.search-page .poster a[href="#/show/311"]')
+    await ordinary.waitFor()
+    assert.ok(await ordinary.isEnabled())
+    const feature = page.locator('.series-feature')
+    assert.equal(await feature.count(), 0)
+    gate.resolve()
+    await feature.waitFor()
+    assert.deepEqual(await feature.locator('.season-links button').evaluateAll(list => list.map(b => b.title)),
+      ['化物语', '伪物语', '剧场版 伤物语 铁血篇', '物语系列 番外 OVA'])
+    const badges = feature.locator('.release-type')
+    assert.deepEqual(await badges.allTextContents(), ['剧场版', 'OVA'])
+    assert.notEqual(await badges.first().evaluate(el => getComputedStyle(el).backgroundColor),
+      await badges.last().evaluate(el => getComputedStyle(el).backgroundColor))
+    assert.ok((await feature.locator('.season-links span').allTextContents()).every(t => !/剧场版|OVA/.test(t)))
+    assert.equal(seen[0].timeline, true)
+    await feature.locator('.season-links button').nth(1).click()
+    assert.equal(await feature.locator('.series-art').getAttribute('href'), '#/show/23161')
+    await pick(page, '作品类型', '剧场版')
+    await page.locator('.search-page .poster a[href="#/show/7707"]').waitFor()
+    await button(page, '重置筛选').click()
+    await feature.waitFor()
+    await button(page, '筛选').click()
+    await pick(page, '年份', '2024')
+    await feature.waitFor({ state: 'detached' })
+    await button(page, '重置筛选').click()
+    await feature.waitFor()
+    await toggle.click()
+    await feature.waitFor({ state: 'detached' })
+    await ordinary.waitFor()
+    await field.fill('高达')
+    await toggle.click()
+    await field.press('Enter')
+    await page.locator('.ask-loading').waitFor()
+    await ordinary.waitFor()
+    await search('jojo')
+    await page.getByText('模型超时').waitFor()
+    held.resolve()
+    await feature.locator('.season-links button').first().waitFor()
+    assert.equal(await feature.locator('.season-links button').count(), 9)
+    assert.equal(await feature.locator('[title="伪物语"]').count(), 0)
+    assert.deepEqual(seen.map(b => b.question), ['物语系列', '高达', 'jojo'])
+    await status('慢速 AI 不阻塞普通搜索，系列补充遵循类型、年份和开关，换词及超时保留新结果')
+  } finally {
+    gate.resolve()
+    held.resolve()
+    timelineFixture = undefined
+    enableAsk = false
+    hasKey = false
+  }
+}
+async function testProgressiveTimeline({ page, go }) {
+  enableAsk = hasKey = true
+  const next = Promise.withResolvers()
+  const finish = Promise.withResolvers()
+  const followUp = Promise.withResolvers()
+  const make = i => ({ ...film, id: 810000 + i, title: '长篇作品 剧场版 ' + i, date: (1960 + i) + '-01-01' })
+  timelineFixture = async (body, res, accept) => {
+    if (!body.timeline) {
+      await followUp.promise
+      return res.end(JSON.stringify({ reply: '追问已收到', items: [] }))
+    }
+    assert.equal(accept, 'text/event-stream')
+    res.setHeader('Content-Type', 'text/event-stream')
+    const data = e => 'data: ' + JSON.stringify(e) + '\n\n'
+    const first = Buffer.from(data({ answer: {
+      reply: '先看这些作品', items: [], timeline: Array.from({ length: 40 }, (_, i) => make(10 + i)),
+    } }))
+    const split = first.indexOf('先') + 1
+    res.write(first.subarray(0, split))
+    res.write(first.subarray(split))
+    await next.promise
+    res.write(data({ shows: [make(10), make(1), make(2), make(3), make(4), make(5)] }) + data({ shows: [make(51)] }))
+    await finish.promise
+    res.end(data({ partial: true }))
+  }
+  try {
+    await go('search')
+    await page.getByRole('switch', { name: 'AI 检索' }).click()
+    await page.locator('#query').fill('长篇作品')
+    await page.locator('#query').press('Enter')
+    await page.getByText('先看这些作品').waitFor()
+    await page.getByText('正在补全时间轴…').waitFor()
+    const links = page.locator('.season-links button')
+    assert.equal(await links.count(), 40)
+    await links.nth(1).click()
+    const selected = page.locator('.series-art')
+    assert.equal(await selected.getAttribute('href'), '#/show/810011')
+    await page.getByRole('button', { name: '时间轴下一页' }).click()
+    await page.locator('.timeline-pages small').getByText(/^2 \/ /).waitFor()
+    await page.waitForTimeout(500)
+    const visible = () => page.locator('.season-links').evaluate(el =>
+      [...el.querySelectorAll('button')].filter(b => {
+        const { x, width } = b.getBoundingClientRect()
+        const bounds = el.getBoundingClientRect()
+        return x + width / 2 > bounds.left && x + width / 2 < bounds.right
+      }).map(b => b.title))
+    const before = await visible()
+    const input = page.getByLabel('继续提问')
+    await input.fill('还有吗')
+    await input.press('Enter')
+    await page.locator('.ask-loading').waitFor()
+    next.resolve()
+    await links.nth(45).waitFor()
+    assert.equal(await links.count(), 46)
+    assert.equal(await links.first().getAttribute('title'), make(1).title)
+    assert.equal(await selected.getAttribute('href'), '#/show/810011')
+    assert.ok((await visible()).includes(before[0]))
+    followUp.resolve()
+    await page.getByText('追问已收到').waitFor()
+    finish.resolve()
+    await page.getByText('部分作品未能加载').waitFor()
+    assert.equal(await links.count(), 46)
+    assert.ok(await page.getByText('追问已收到').isVisible())
+    await status('时间轴首批可操作，后台跨页追加时保留选中作品、浏览位置和追问')
+  } finally {
+    next.resolve()
+    followUp.resolve()
+    finish.resolve()
+    timelineFixture = undefined
+    enableAsk = hasKey = false
+  }
+}
 async function testSearchResults({ page, go }) {
   searchRequests.length = 0
   const requests = searchRequests
@@ -596,12 +758,16 @@ async function testSearchResults({ page, go }) {
   assert.deepEqual(await posters.allTextContents(), [subject.title])
   assert.equal(requests.length, 1)
   await button(page, '加载更多').click()
-  await page.locator('.poster a[href="#/show/515869"]').waitFor()
+  await links.filter({ hasText: '剧场版' }).waitFor()
   assert.equal(requests.at(-1).offset, 20)
-  assert.deepEqual(await posters.allTextContents(), [film.title, subject.title])
+  assert.equal(await links.filter({ hasText: '剧场版' }).locator('.release-type').count(), 1)
+  await links.filter({ hasText: '剧场版' }).click()
+  await checkSeason(film)
+  await links.first().click()
+  assert.deepEqual(await posters.allTextContents(), [subject.title])
   assert.equal(await button(page, '加载更多').count(), 0)
   await pick(page, '番剧排序', '已加载 · 最早')
-  assert.deepEqual(await posters.allTextContents(), [film.title, subject.title])
+  assert.deepEqual(await posters.allTextContents(), [subject.title])
   await pick(page, '作品类型', '剧场版')
   assert.deepEqual(await posters.allTextContents(), [film.title])
   assert.equal(await feature.count(), 0)
@@ -610,8 +776,8 @@ async function testSearchResults({ page, go }) {
   await feature.locator('.hero-controls .secondary').click()
   await page.waitForFunction(() => location.hash === '#/show/394260')
   await page.goBack()
-  await page.locator('.poster a[href="#/show/515869"]').waitFor()
-  assert.deepEqual(await posters.allTextContents(), [film.title, subject.title])
+  await links.filter({ hasText: '剧场版' }).waitFor()
+  assert.deepEqual(await posters.allTextContents(), [subject.title])
   await checkSeason(first)
   await button(page, '筛选').click()
   await pick(page, '最低分', '8')
@@ -635,6 +801,42 @@ async function testSearchResults({ page, go }) {
   await page.getByRole('heading', { name: '“unmatched”的搜索结果' }).waitFor()
   await page.locator('.search-page .poster a[href="#/show/311"]').waitFor()
   assert.deepEqual(await posters.allTextContents(), [subject.title])
+  await go('search?q=jojo')
+  const forward = feature.getByRole('button', { name: '时间轴下一页' })
+  const back = feature.getByRole('button', { name: '时间轴上一页' })
+  await forward.waitFor()
+  assert.ok(await back.isDisabled())
+  const timeline = feature.locator('.season-links')
+  const pages = feature.locator('.season-page')
+  assert.equal(await pages.count(), 3)
+  assert.deepEqual(await pages.evaluateAll(nodes => nodes.map(el =>
+    [...el.querySelectorAll('i')].map(i => getComputedStyle(i).backgroundImage.includes('rgba(0, 0, 0, 0)') ||
+      getComputedStyle(i).backgroundImage.includes('transparent')))), [
+    [false, false, true], [true, false, true], [true, false, false],
+  ])
+  await timeline.scrollIntoViewIfNeeded()
+  const box = await timeline.boundingBox()
+  await page.mouse.move(box.x + box.width * .75, box.y + box.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(box.x + box.width * .4, box.y + box.height / 2, { steps: 6 })
+  await page.mouse.up()
+  await feature.locator('.timeline-pages small').getByText(/^2 \/ /).waitFor()
+  assert.equal(await feature.locator('.series-art').getAttribute('href'), '#/show/990100')
+  const arc = links.filter({ hasText: '黄金之风' })
+  await arc.click()
+  assert.equal(await feature.locator('.hero-controls .primary').getAttribute('href'), '#/play/990104')
+  await back.click()
+  await feature.locator('.timeline-pages small').getByText(/^1 \/ /).waitFor()
+  assert.equal(await feature.locator('.series-art').getAttribute('href'), '#/show/990104')
+  assert.equal(await links.count(), 9)
+  await forward.click()
+  await feature.locator('.timeline-pages small').getByText(/^2 \/ /).waitFor()
+  await forward.click()
+  await feature.locator('.timeline-pages small').getByText(/^3 \/ /).waitFor()
+  assert.ok(await forward.isDisabled())
+  await links.filter({ hasText: '总集篇' }).click()
+  assert.equal(await feature.locator('.series-art').getAttribute('href'), '#/show/990108')
+  await status('横向时间轴翻页、篇名与总集篇切换')
   await status('系列切季、片名优先、展开后分页、筛选与返回、别名无匹配时自动补查')
 }
 async function testShelf(t) {
@@ -1091,6 +1293,144 @@ async function testPlayerReturn({ page, go }) {
   await status('切换设置分类、缓存列表和浏览器返回均保留实际分集、进度与暂停状态')
 }
 
+async function testVideoFullscreen(t) {
+  const { page } = t
+  await localVideo(t)
+  await seek(page, 4)
+  const video = page.locator('.stage > video')
+  await video.evaluate(v => {
+    Object.defineProperty(document, 'fullscreenEnabled', { value: false })
+    Object.defineProperties(v, {
+      webkitSupportsFullscreen: { value: true, writable: true },
+      webkitEnterFullscreen: { value() {
+        if (!this.webkitSupportsFullscreen) throw Error('unsupported')
+        this.dataset.entered = String(this.currentTime)
+      } },
+    })
+  })
+  const full = button(page, '全屏')
+  await full.tap()
+  assert.equal(Number(await video.getAttribute('data-entered')), 4)
+  assert.equal(await page.locator('.stage.theater').count(), 0)
+  await video.dispatchEvent('webkitendfullscreen')
+  await full.waitFor()
+  await video.evaluate(v => { v.webkitSupportsFullscreen = false })
+  await full.tap()
+  await page.getByText('当前视频不支持系统全屏').waitFor()
+  assert.equal(await page.locator('.stage.theater').count(), 0)
+  await button(page, '播放设置').tap()
+  await button(page, '网页横屏').tap()
+  await page.locator('.stage.theater:not(.visible)').waitFor()
+  await page.touchscreen.tap(40, 420)
+  await button(page, '退出全屏').tap()
+  await full.waitFor()
+  assert.equal(await video.evaluate(v => v.currentTime), 4)
+  await status('仅支持视频全屏时优先调用系统播放器，保留手动网页横屏和退出进度')
+}
+
+async function testMobileFullscreen(t) {
+  const { page } = t
+  await localVideo(t)
+  await seek(page, 4)
+  await addTracks(page)
+  // Leave the viewport vertical, as on a phone with rotation locked.
+  const native = await page.evaluate(() => {
+    window.orientationCalls = []
+    const v = document.querySelector('.stage > video')
+    Object.defineProperty(v, 'webkitEnterFullscreen', { value: undefined })
+    if (!document.fullscreenEnabled || !document.querySelector('.fullscreen-frame').requestFullscreen) return false
+    Object.defineProperties(screen.orientation, {
+      lock: { value: async mode => { window.orientationCalls.push(mode) } },
+      unlock: { value: () => window.orientationCalls.push('unlock') },
+    })
+    return true
+  })
+  await button(page, '全屏').tap()
+  const stage = page.locator('.stage.theater')
+  await stage.waitFor()
+  const landscape = () => page.waitForFunction(() => {
+    const el = document.querySelector('.stage.theater')
+    const box = el.getBoundingClientRect()
+    return el.clientWidth > el.clientHeight && Math.abs(box.width - innerWidth) < 2 &&
+      Math.abs(box.height - innerHeight) < 2 && Math.abs(box.top) < 2 && Math.abs(box.left) < 2
+  })
+  await landscape()
+  const hidden = () => page.locator('.stage.theater:not(.visible)').waitFor()
+  const reveal = async () => {
+    await page.touchscreen.tap(40, 420)
+    await button(page, '退出全屏').waitFor()
+  }
+  await hidden()
+  await page.touchscreen.tap(195, 280)
+  await hidden()
+  await reveal()
+  assert(await stage.evaluate(el => {
+    // In a portrait viewport the top edge of the rotated player is on the right.
+    const box = selector => el.querySelector(selector).getBoundingClientRect()
+    const barrage = box('.barrage')
+    const curve = box('.dan-curve')
+    return barrage.right <= box('.stage-top span').left &&
+      barrage.left >= curve.right && box('.caption').left >= curve.right &&
+      !box('.volume-slider').width
+  }))
+  // Even a paused frame can be cleared. A compatibility mousemove must not undo the tap.
+  await page.touchscreen.tap(195, 220)
+  await stage.dispatchEvent('mousemove')
+  await hidden()
+  await reveal()
+  const bar = await stage.getByRole('slider', { name: '播放进度' }).boundingBox()
+  assert(bar.height > bar.width)
+  await page.touchscreen.tap(bar.x + bar.width / 2, bar.y + bar.height * .75)
+  await page.waitForFunction(() => {
+    const v = document.querySelector('video')
+    return Math.abs(v.currentTime / v.duration - .75) < .02
+  })
+  await seek(page, 4)
+  await page.touchscreen.tap(195, 700)
+  await page.touchscreen.tap(195, 700)
+  await page.waitForFunction(() => Math.abs(document.querySelector('video').currentTime - 14) < .3)
+  await hidden()
+  await reveal()
+  await button(page, '倍速').tap()
+  const speed = stage.getByRole('slider', { name: '播放速度' })
+  const slider = await speed.boundingBox()
+  assert(slider.height > slider.width && slider.y + slider.height <= 844 && slider.x > 0)
+  await button(page, '播放设置').tap()
+  const settings = page.getByRole('dialog', { name: '播放设置' })
+  await settings.waitFor()
+  assert.equal(await settings.evaluate(el => getComputedStyle(el).rotate), '90deg')
+  await button(settings, '关闭').tap()
+  if (native) {
+    await button(page, '退出全屏').tap()
+    await stage.waitFor({ state: 'detached' })
+    assert.deepEqual(await page.evaluate(() => window.orientationCalls), ['landscape', 'unlock'])
+    // Chromium cannot resize its native fullscreen window. Also exercise the CSS-only path.
+    await page.evaluate(() => Object.defineProperty(document, 'fullscreenEnabled', { value: false }))
+    await button(page, '全屏').tap()
+    await stage.waitFor()
+    await landscape()
+    await hidden()
+  }
+  await page.setViewportSize({ width: 844, height: 390 })
+  await landscape()
+  assert.equal(await stage.evaluate(el => getComputedStyle(el).transform), 'none')
+  await page.locator('video').evaluate(v => v.play())
+  await hidden()
+  await page.touchscreen.tap(420, 350)
+  await button(page, '暂停播放').waitFor()
+  assert.equal(await stage.locator('.transport').isVisible(), false)
+  await page.touchscreen.tap(420, 195)
+  await hidden()
+  assert(await page.locator('video').evaluate(v => !v.paused))
+  await page.setViewportSize({ width: 390, height: 844 })
+  await landscape()
+  await reveal()
+  await button(page, '退出全屏').tap()
+  await stage.waitFor({ state: 'detached' })
+  assert.equal(await page.locator('.stage').evaluate(el => getComputedStyle(el).transform), 'none')
+  await status('手机全屏横向显示、进度条、左右双击、转屏和退出恢复')
+}
+
 async function testControls(t) {
   const { page } = t
   await localVideo(t)
@@ -1473,6 +1813,8 @@ async function run(engine) {
       await active.ctx.close()
     }
     console.log(engine)
+    await test(testVideoFullscreen, phone)
+    await test(testMobileFullscreen, phone)
     await testPairing(browser)
     if (engine === 'chromium')
       await test(async (a) => {
@@ -1485,6 +1827,8 @@ async function run(engine) {
     await test(testSearchScroll, desktop)
     await test(testSearchResults)
     await test(testAsk)
+    await test(testTimelineSearch)
+    await test(testProgressiveTimeline)
     await test(testShelf)
     await test(testSync)
     await test(testOriginal)

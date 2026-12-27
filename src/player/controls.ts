@@ -2,7 +2,7 @@ import { useRef, useState, useEffect, useEffectEvent, type PointerEvent as Point
 import { prettyTime } from '../data/model.ts'
 import { usePrefs, updatePrefs, getPrefs, notify } from '../data/store.ts'
 import type { Shortcut } from '../data/prefs.ts'
-import { clamp, move, play, pip, screenShot, speedRange, type VideoRef } from './playback.ts'
+import { clamp, move, play, pip, playerPoint, screenShot, speedRange, type VideoRef } from './playback.ts'
 
 const holdDelay = 470
 
@@ -11,11 +11,12 @@ type Feedback = string | { rate: number } | { seek: number }
 type Touch = {
   x: number
   y: number
+  bottom: boolean
   right: boolean
   at: number
   volume: number
   brightness: number
-  action?: 'scrub' | 'light' | 'volume' | 'hold'
+  action?: 'scrub' | 'light' | 'volume' | 'hold' | 'controls'
   target?: number
 }
 export function useInteraction(
@@ -36,12 +37,18 @@ export function useInteraction(
     hideTimer = useRef(0),
     hold = useRef(0),
     single = useRef(0),
-    lastTap = useRef(0)
+    lastTap = useRef(0),
+    explained = useRef(false)
   const touch = useRef<Touch | null>(null)
   const flash = (feedback: Feedback) => {
     hud(feedback)
     clearTimeout(hintTimer.current)
     hintTimer.current = window.setTimeout(() => hud(''), 1050)
+  }
+  const explainControls = () => {
+    if (explained.current) return
+    explained.current = true
+    flash('轻点底部或从底部上滑显示控件')
   }
   const controls = (visible = true) => {
     show(visible)
@@ -54,6 +61,21 @@ export function useInteraction(
     if (!v || !enabled) return
     if (v.paused) play(v)
     else v.pause()
+  }
+  function systemFullscreen() {
+    const v = video.current
+    if (!v?.webkitEnterFullscreen) return
+    if (!v.readyState) return flash('视频加载后再试全屏')
+    if (v.webkitSupportsFullscreen === false) return flash('当前视频不支持系统全屏')
+    try {
+      // iPhone presents the video separately. Leave the page in its inline layout.
+      v.webkitEnterFullscreen()
+    } catch {
+      flash('系统全屏未能打开')
+    }
+  }
+  function webLandscape() {
+    expand(true)
   }
   async function fullscreen() {
     const s = stage.current
@@ -71,32 +93,53 @@ export function useInteraction(
         await s.requestFullscreen()
         return
       } catch {
-        expand(true)
-        return
+        if (stage.current !== s) return
       }
     }
-    expand(true)
+    if (video.current?.webkitEnterFullscreen) return systemFullscreen()
+    webLandscape()
   }
+  const restoreControls = useEffectEvent(() => controls())
   useEffect(() => {
+    const frame = stage.current
     const update = () => expand(document.fullscreenElement === stage.current)
+    const returned = (event: Event) => {
+      if (event.target === video.current) restoreControls()
+    }
+    frame?.addEventListener('webkitendfullscreen', returned, true)
     document.addEventListener('fullscreenchange', update)
-    return () => document.removeEventListener('fullscreenchange', update)
-  }, [])
+    return () => {
+      frame?.removeEventListener('webkitendfullscreen', returned, true)
+      document.removeEventListener('fullscreenchange', update)
+    }
+  }, [video])
   useEffect(() => {
-    controls()
+    if (!full || document.fullscreenElement !== stage.current || !matchMedia('(pointer: coarse)').matches) return
+    const orientation = screen.orientation as ScreenOrientation & { lock?: (mode: 'landscape') => Promise<void> }
+    if (!orientation?.lock) return
+    // CSS handles portrait viewports while the OS rotates or if it denies the lock.
+    const attempt = orientation.lock('landscape').then(() => true, () => false)
+    return () => {
+      void attempt.then(locked => { if (locked) orientation.unlock() })
+    }
+  }, [full])
+  useEffect(() => {
+    const immersive = full && matchMedia('(pointer: coarse)').matches
+    controls(!immersive)
+    if (immersive) explainControls()
     return () => clearTimeout(hideTimer.current)
-  }, [paused, prefs.controls])
+  }, [paused, prefs.controls, full])
   useEffect(
     () => () => {
       ;[hintTimer, hold, single].forEach((timer) => clearTimeout(timer.current))
     },
     [],
   )
-  const seek = (d: number) => {
+  const seek = (d: number, reveal = true) => {
     if (!video.current) return
     move(video.current, video.current.currentTime + d)
     flash({ seek: d })
-    controls()
+    if (reveal) controls()
   }
   function volume(value: number) {
     const vol = Math.round(clamp(value, 0, 1) * 100) / 100
@@ -227,15 +270,15 @@ export function useInteraction(
   }, [enabled, full, video])
   function down(e: Pointer) {
     if (!enabled || !e.isPrimary || e.button !== 0 || !video.current) return
-    const r = e.currentTarget.getBoundingClientRect()
+    const { x, y, width, height } = playerPoint(e)
     e.currentTarget.setPointerCapture(e.pointerId)
     const cur: Touch = {
-      x: e.clientX,
-      y: e.clientY,
+      x, y,
+      bottom: e.pointerType !== 'mouse' && y >= height - clamp(height * 0.2, 44, 80),
       at: video.current.currentTime,
       brightness,
       volume: prefs.volume,
-      right: e.clientX > r.left + r.width / 2,
+      right: x > width / 2,
     }
     touch.current = cur
     if (!prefs.gestures || paused) return
@@ -249,12 +292,14 @@ export function useInteraction(
   function drag(e: Pointer) {
     const cur = touch.current,
       v = video.current
-    if (!v || !cur || !prefs.gestures || cur.action === 'hold') return
-    const dx = e.clientX - cur.x,
-      dy = cur.y - e.clientY
+    if (!v || !cur || cur.action === 'hold') return
+    const { x, y, width, height } = playerPoint(e)
+    const dx = x - cur.x,
+      dy = cur.y - y
     if (!cur.action && Math.max(Math.abs(dx), Math.abs(dy)) < 12) return
     clearTimeout(hold.current)
-    const { width, height } = e.currentTarget.getBoundingClientRect()
+    if (!cur.action && !shown && cur.bottom && dy > Math.abs(dx)) cur.action = 'controls'
+    if (!prefs.gestures || cur.action === 'controls') return
     cur.action ??= Math.abs(dx) > Math.abs(dy) ? 'scrub' : cur.right ? 'volume' : 'light'
     if (cur.action === 'scrub' && Number.isFinite(v.duration)) {
       const n = clamp(cur.at + (dx / width) * Math.min(180, v.duration), 0, v.duration)
@@ -282,6 +327,12 @@ export function useInteraction(
       move(v, cur.target)
       return
     }
+    if (cur.action === 'controls' || (!shown && cur.bottom && !cur.action)) {
+      lastTap.current = 0
+      hud('')
+      controls()
+      return
+    }
     if (cur.action) return
     if (e.pointerType === 'mouse') {
       if (performance.now() - lastTap.current < 260 && lastTap.current) {
@@ -295,25 +346,29 @@ export function useInteraction(
     } else if (prefs.gestures && performance.now() - lastTap.current < 300 && lastTap.current) {
       lastTap.current = 0
       clearTimeout(single.current)
-      const { left, width } = e.currentTarget.getBoundingClientRect()
-      const pos = (e.clientX - left) / width
+      const { x, width } = playerPoint(e)
+      const pos = x / width
       if (pos > 0.33 && pos < 0.67) toggle()
-      else seek(pos < 0.5 ? -prefs.seek : prefs.seek)
+      else seek(pos < 0.5 ? -prefs.seek : prefs.seek, false)
     } else {
       lastTap.current = performance.now()
-      controls(!shown)
+      if (shown) controls(false)
+      else explainControls()
     }
   }
   return {
     stage,
     full,
-    show: shown || paused,
+    show: shown,
     controls,
     info,
     brightness,
     toggle,
     action,
     fullscreen,
+    systemFullscreen,
+    webLandscape: !full && !(document.fullscreenEnabled && stage.current?.requestFullscreen)
+      ? webLandscape : undefined,
     gestures: {
       onPointerDown: down,
       onPointerMove: drag,

@@ -1,16 +1,17 @@
 import { cloud, hosted } from '../data/prefs.ts'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { FileUp, Search, Trash2, Download } from 'lucide-react'
 import { usePrefs, updatePrefs, notify } from '../data/store.ts'
-import { message, request, saveFile, useData } from '../data/request.ts'
+import { message, ServerCapabilities, saveFile, useData, type Capabilities } from '../data/request.ts'
 import { prettyTime, watchKey } from '../data/model.ts'
 import { CaptionOptions, DanmakuOptions } from '../ui/options.tsx'
 import { Modal, Load, Tabs } from '../ui/shared.tsx'
 import { storedTracks } from './archive.ts'
 import type { LiveNote, RoomSession } from './together.tsx'
 import { move, type Playback, type VideoRef } from './playback.ts'
-import { cues, comments, readDan, filterDan, readText, type Cue, type Dan } from './text.ts'
-import { alignDanmaku, episodeTarget, needsReference, pairedSeries, resolveDanmaku, type DanEpisode, type DanSeries } from './episode.ts'
+import { cues, readDan, filterDan, readText, type Cue, type Dan } from './text.ts'
+import { DanmakuCache, online, transient, type SeriesInfo } from './danmaku.ts'
+import { alignDanmaku, episodeTarget, needsReference, pairedSeries, resolveDanmaku, type DanEpisode } from './episode.ts'
 
 function upperBound<T>(items: T[], time: number, at: (v: T) => number) {
   let a = 0,
@@ -70,23 +71,32 @@ export function Overlays({ video, captions, dots }: { video: VideoRef; captions:
       start = 0,
       w = 0,
       h = 0,
-      line = 0
+      line = 0,
+      ratio = 0
     function draw() {
-      if (!ctx || !v || !line || !w || !h || v.seeking) return
+      frame = 0
+      if (!ctx || !v || !line || !w || !h || v.seeking || document.hidden) return
       const now = v.currentTime - prefs.danmakuOffset
+      if (now === last) {
+        if (!v.paused && sprites.length && v.readyState >= 3) frame = requestAnimationFrame(draw)
+        return
+      }
       const duration = prefs.danmakuDuration * (prefs.danmakuFollow ? 1 : v.playbackRate)
       const count = Math.max(1, Math.floor((h * prefs.danmakuArea) / 100 / line))
+      const painted = sprites.length > 0
       if (now < last || now - last > 1) {
         sprites = []
         lanes = []
         start = upperBound(dots, now - duration, (d) => d.time)
       }
       last = now
-      ctx.clearRect(0, 0, w, h)
-      sprites = sprites.filter((s) => s.end > now)
+      if (painted) ctx.clearRect(0, 0, w, h)
+      let active = 0
+      for (const s of sprites) if (s.end > now) sprites[active++] = s
+      sprites.length = active
       while (start < dots.length && dots[start].time <= now) {
         const d = dots[start++]
-        const len = ctx.measureText(d.text).width
+        let len: number | undefined
         const life = d.type === 1 ? duration : duration * 0.6
         if (d.time + life <= now) continue
         for (let i = 0; i < count; i++) {
@@ -95,12 +105,11 @@ export function Overlays({ video, captions, dots }: { video: VideoRef; captions:
           // Both the entry and exit of a scrolling line must be clear to avoid overtaking.
           if (prev && prev.end > d.time && !(prefs.danmakuDense && i === count - 1)) {
             if (prev.d.type !== 1 || d.type !== 1) continue
-            if (
-              ((d.time - prev.d.time) * (w + prev.width)) / prev.duration < prev.width + 16 ||
-              d.time + (life * (w - 16)) / (w + len) < prev.end
-            )
-              continue
+            if (((d.time - prev.d.time) * (w + prev.width)) / prev.duration < prev.width + 16) continue
+            len ??= ctx.measureText(d.text).width
+            if (d.time + (life * (w - 16)) / (w + len) < prev.end) continue
           }
+          len ??= ctx.measureText(d.text).width
           const s = { d, width: len, y: d.type === 4 ? h - (i + 0.5) * line - 3 : (j + 0.5) * line + 3, end: d.time + life, duration: life }
           sprites.push(s)
           lanes[j] = s
@@ -113,7 +122,12 @@ export function Overlays({ video, captions, dots }: { video: VideoRef; captions:
         if (prefs.danmakuOutline) ctx.strokeText(d.text, x, y)
         ctx.fillText(d.text, x, y)
       }
-      if (!v.paused) frame = requestAnimationFrame(draw)
+      // Sparse tracks sleep until timeupdate brings the next line into range.
+      if (!v.paused && (sprites.length || dots[start]?.time - now <= 0.4 * v.playbackRate))
+        frame = requestAnimationFrame(draw)
+    }
+    const wake = () => {
+      if (!frame) draw()
     }
     const reset = () => {
       last = -Infinity
@@ -121,9 +135,12 @@ export function Overlays({ video, captions, dots }: { video: VideoRef; captions:
       draw()
     }
     const resize = () => {
-      const ratio = Math.min(2, devicePixelRatio)
-      w = el.clientWidth
-      h = el.clientHeight
+      const width = el.clientWidth, height = el.clientHeight
+      const scale = prefs.lowMemory ? 1 : Math.min(2, devicePixelRatio, Math.sqrt(4_194_304 / (width * height)))
+      if (width === w && height === h && ratio === scale) return
+      w = width
+      h = height
+      ratio = scale
       el.width = Math.round(w * ratio)
       el.height = Math.round(h * ratio)
       ctx.scale(ratio, ratio)
@@ -136,25 +153,48 @@ export function Overlays({ video, captions, dots }: { video: VideoRef; captions:
       line = font * 1.15 + prefs.danmakuGap
       reset()
     }
+    const restore = () => {
+      ratio = 0
+      resize()
+    }
+    const visibility = () => {
+      if (document.hidden) {
+        cancelAnimationFrame(frame)
+        frame = 0
+      } else reset()
+    }
     const observer = new ResizeObserver(resize)
     observer.observe(el)
     const seeking = () => {
       cancelAnimationFrame(frame)
+      frame = 0
       last = -Infinity
       ctx.clearRect(0, 0, w, h)
     }
     v.addEventListener('seeking', seeking)
-    const events = ['playing', 'pause', 'seeked', 'ratechange', 'loadeddata']
+    v.addEventListener('timeupdate', wake)
+    document.addEventListener('visibilitychange', visibility)
+    el.addEventListener('contextrestored', restore)
+    window.addEventListener('pageshow', reset)
+    const events = ['playing', 'pause', 'seeked', 'ratechange', 'loadeddata', 'webkitendfullscreen']
     events.forEach((e) => v.addEventListener(e, reset))
     resize()
     return () => {
       observer.disconnect()
       v.removeEventListener('seeking', seeking)
+      v.removeEventListener('timeupdate', wake)
+      document.removeEventListener('visibilitychange', visibility)
+      el.removeEventListener('contextrestored', restore)
+      window.removeEventListener('pageshow', reset)
       events.forEach((e) => v.removeEventListener(e, reset))
       cancelAnimationFrame(frame)
       ctx.clearRect(0, 0, w, h)
     }
-  }, [dots, prefs, video])
+  }, [
+    dots, video, prefs.danmaku, prefs.danmakuOffset, prefs.danmakuDuration, prefs.danmakuFollow,
+    prefs.danmakuArea, prefs.danmakuDense, prefs.danmakuColor, prefs.danmakuOutline,
+    prefs.danmakuSize, prefs.danmakuWeight, prefs.danmakuGap, prefs.lowMemory,
+  ])
   return (
     <>
       <canvas
@@ -169,26 +209,13 @@ export function Overlays({ video, captions, dots }: { video: VideoRef; captions:
         style={{
           color: prefs.captionColor,
           fontSize: 'clamp(12px,' + prefs.captionSize * 0.12 + 'cqw,' + prefs.captionSize * 1.5 + 'px)',
-          bottom: prefs.captionPosition + '%',
+          bottom: `max(${prefs.captionPosition}%, var(--text-bottom, 0px))`,
         }}
       />
     </>
   )
 }
 type Series = { animeId: number | string; animeTitle: string; source?: string }
-type SeriesInfo = { bangumi?: DanSeries; errorMessage?: string }
-type Capabilities = { danmaku: boolean; danmakuSource?: string; danmakuProviders?: string[] }
-const online = async (episode: number, convert: number, signal: AbortSignal, source?: string) => {
-  const res = await request<{ comments?: unknown[]; xml?: string; errorMessage?: string; warning?: string }>(
-    'danmaku',
-    { episode, convert, source },
-    signal,
-  )
-  if (res.xml) return { items: readDan(res.xml) }
-  if (!res.comments) throw Error(res.errorMessage || '未能获取弹幕')
-  return { items: comments(res), warning: res.warning }
-}
-
 // The episode catalog can arrive before the player knows if it has a single or a double episode.
 function waitForMetadata(video: HTMLVideoElement, signal: AbortSignal) {
   return new Promise<void>(resolve => {
@@ -208,21 +235,41 @@ export function useCaptions(media: Playback | undefined, video: VideoRef) {
   const prefs = usePrefs()
   const [captions, caption] = useState<Cue[]>([]),
     [dots, dan] = useState<Dan[]>([])
-  const [name, rename] = useState(''),
-    [status, report] = useState('')
+  const [name, rename] = useState('')
+  const [{ status, phase }, feedback] = useState({ status: '', phase: '' })
+  function report(status: string, phase = '') {
+    feedback({ status, phase })
+  }
   const requestRef = useRef<AbortController | null>(null)
   const manual = useRef(false)
+  // Automatic failover keeps the original pick even while the video is unmounted.
+  // A new selection gets a different pick, including on roads with reversed order.
+  const chosen = useRef<{
+    order?: Playback['order']
+    sub?: { items: Cue[]; name: string }
+    dan?: { items: Dan[]; status: string }
+  }>({})
+  const refresh = useRef(false)
+  const cache = useRef<DanmakuCache | null>(null)
+  const matched = useRef(new Map<string | undefined, Dan[]>())
+  const [round, retry] = useState(0)
+  const attempt = media?.attempt
+  const imports = useRef(0)
   const [missingTrack, setMissingTrack] = useState<string>()
   const key = media && watchKey(media.show.id, media.entry)
   const id = media?.show.id,
     episode = media?.order?.episode ?? media?.entry.episode ?? 0
   useEffect(() => {
-    manual.current = false
+    if (media && media.order !== chosen.current.order) chosen.current = { order: media.order }
+    const saved = media?.order ? chosen.current : undefined
+    manual.current = !!saved?.dan
+    refresh.current = false
+    matched.current = new Map()
     setMissingTrack(undefined)
-    caption([])
-    rename('')
-    dan([])
-    report('')
+    caption(saved?.sub?.items ?? [])
+    rename(saved?.sub?.name ?? '')
+    dan(saved?.dan?.items ?? [])
+    report(saved?.dan?.status ?? '')
     let active = true
     if (media?.trackId)
       void storedTracks(media.trackId).then(
@@ -244,38 +291,70 @@ export function useCaptions(media: Playback | undefined, video: VideoRef) {
       )
     return () => {
       active = false
+      imports.current++
       requestRef.current?.abort()
     }
-  }, [key, media?.trackId])
+  }, [key, media?.trackId, media?.entry.label, media?.order, attempt])
   const label = media?.entry.label ?? ''
+  const target = useMemo(() => episodeTarget(label, episode), [label, episode])
   const allowOnline = media?.via !== '离线缓存' || (cloud && (!media.trackId || missingTrack === media.trackId))
   const needDots = prefs.danmakuAuto && (prefs.danmaku || prefs.heatBar)
   const auto = !!media && needDots && allowOnline && !media.entry.special
-  // Keep capabilities stable across the short gap while a new episode is resolving.
-  const capability = useData<Capabilities>('capabilities', {}, cloud && needDots)
-  const ready = !cloud || capability.data?.danmaku === true
+  const capability = useContext(ServerCapabilities)
+  const ready = !cloud || capability?.data?.danmaku === true
+  const capRetry = capability?.retry
+  // Give a new episode another probe without retrying for every automatic failover.
+  const selection = media?.order ?? key
+  const attempted = useRef<typeof selection>(undefined)
   useEffect(() => {
-    if (cloud && auto && id && id > 0 && !capability.loading && !ready)
-      report(capability.error ? '暂时无法确认在线弹幕源，可稍后重试。' : '服务器尚未启用在线弹幕源。')
-  }, [auto, id, ready, capability.loading, capability.error])
+    if (!cloud || !auto || !id || id < 1 || manual.current || !capRetry) return
+    if (ready) {
+      attempted.current = undefined
+      return
+    }
+    if (capability.loading) return
+    if (!capability.error) {
+      report('服务器尚未启用在线弹幕源。', '未启用')
+      return
+    }
+    report('暂时无法确认在线弹幕源，请检查网络后重试。', '待重试')
+    const again = () => {
+      if (navigator.onLine && !manual.current) {
+        attempted.current = selection
+        capRetry()
+      }
+    }
+    const timer = attempted.current !== selection ? window.setTimeout(again, 1200) : undefined
+    window.addEventListener('online', again)
+    return () => {
+      window.clearTimeout(timer)
+      window.removeEventListener('online', again)
+    }
+  }, [auto, id, ready, capability?.loading, capability?.error, capRetry, attempt, selection])
+  const providers = capability?.data?.danmakuProviders
   useEffect(() => {
     if (!auto || !ready || !id || id < 1 || manual.current) return
-    const target = episodeTarget(label, episode)
     if (!target) {
-      report('这条视频可能是特典、预告或合并集，请手动选集。')
+      report('这条视频可能是特典、预告或合并集，请手动选集。', '未匹配')
       return
     }
     const ac = new AbortController()
     requestRef.current = ac
-    report('正在匹配弹幕…')
-    const providers = capability.data?.danmakuProviders ?? [undefined]
-    const lookup = new Map(providers.map(source => {
-      const number = source && source !== 'DanDanPlay' ? target.number : undefined
-      return [source, request<SeriesInfo>('danmaku', { bgm: id, source, number }, ac.signal)]
-    }))
-    const results = new Map<string | undefined, Dan[]>()
+    report('正在匹配弹幕…', '匹配中')
+    const sources = providers?.length ? providers : [undefined]
+    const session = cache.current ??= new DanmakuCache()
+    const force = refresh.current
+    refresh.current = false
+    const lookup = new Map(sources.map(source =>
+      [source, session.catalog(id, source, target.number, ac.signal, force)]))
+    let interrupted = false
+    const recover = () => {
+      if (interrupted && !ac.signal.aborted && !manual.current) retry(n => n + 1)
+    }
+    window.addEventListener('online', recover)
+    const results = matched.current
     const notes: string[] = []
-    let pending = providers.length
+    let remaining = lookup.size
     const match = async (source: string | undefined, reply: Promise<SeriesInfo>) => {
       try {
         const r = await reply
@@ -300,41 +379,57 @@ export function useCaptions(media: Playback | undefined, video: VideoRef) {
           if (pairedSeries(series)) notes.push('合并集分界不明，可手动选集')
           return
         }
-        const res = await online(selected.episodeId, prefs.danmakuCh, ac.signal, source)
+        const res = await session.comments(selected.episodeId, prefs.danmakuCh, source, ac.signal, force)
         if (ac.signal.aborted) return
         const items = alignDanmaku(res.items, selected)
         if (res.warning) notes.push(res.warning)
         if (items.length) {
           if (selected.window) notes.push('已按时长估算合并集分界')
+          chosen.current.dan = undefined
           results.set(source, items)
-          dan(providers.flatMap(name => results.get(name) ?? []).sort((a, b) => a.time - b.time))
+          dan(results.size === 1 ? items :
+            sources.flatMap(name => results.get(name) ?? []).sort((a, b) => a.time - b.time))
+        } else if (results.has(source)) {
+          notes.push('未获取到新弹幕，保留原有内容')
         }
       } catch (e) {
+        if (transient(e)) interrupted = true
         notes.push(source ? source + ' 暂不可用' : message(e))
       } finally {
         if (!ac.signal.aborted) {
-          pending--
+          remaining--
           const counts = [...results].map(([name, items]) => (name ? name + ' ' : '') + items.length + ' 条')
-          report([...counts, ...notes, pending ? '正在匹配…' : !counts.length ? '暂无匹配弹幕，可手动选集' : '']
-            .filter(Boolean).join(' · '))
+          const phase = remaining ? '匹配中' : counts.length ? '' : interrupted ? '待重试' : '未匹配'
+          report([...counts, ...notes, remaining ? '正在匹配…' : !counts.length ? '暂无匹配弹幕，可手动选集' : '']
+            .filter(Boolean).join(' · '), phase)
         }
       }
     }
     for (const [source, reply] of lookup) void match(source, reply)
-    return () => ac.abort()
-  }, [id, episode, label, key, auto, ready, prefs.danmakuCh, capability.data, video])
+    return () => {
+      ac.abort()
+      feedback(current => current.phase === '匹配中' ? { status: '', phase: '' } : current)
+      window.removeEventListener('online', recover)
+    }
+  }, [id, target, key, attempt, auto, ready, prefs.danmakuCh, providers, video, round])
   async function importFile(file: File, kind: string) {
     if (cloud && kind !== '字幕') return
     try {
+      const token = imports.current
       const text = await readText(file)
+      if (token !== imports.current) return
       if (kind === '字幕') {
-        caption(cues(text))
+        const items = cues(text)
+        if (media?.order) chosen.current.sub = { items, name: file.name }
+        caption(items)
         rename(file.name)
       } else {
         const items = readDan(text)
         if (!items.length) throw Error('没有读到有效的弹幕')
         requestRef.current?.abort()
         manual.current = true
+        matched.current.clear()
+        if (media?.order) chosen.current.dan = { items, status: file.name }
         dan(items)
         report(file.name)
         updatePrefs({ danmaku: true })
@@ -349,32 +444,54 @@ export function useCaptions(media: Playback | undefined, video: VideoRef) {
     requestRef.current?.abort()
     const ac = new AbortController()
     requestRef.current = ac
-    report('正在加载…')
+    report('正在加载…', '加载中')
     try {
       const { items, warning } = await online(ep.episodeId, prefs.danmakuCh, ac.signal, source)
       if (ac.signal.aborted) return
-      dan(items)
-      report([source, ep.episodeTitle, items.length + ' 条', warning].filter(Boolean).join(' · '))
+      const status = [source, ep.episodeTitle, items.length + ' 条', warning, !items.length && dots.length && '保留原有弹幕']
+        .filter(Boolean).join(' · ')
+      if (items.length) {
+        matched.current.clear()
+        if (media?.order) chosen.current.dan = { items, status }
+        dan(items)
+      }
+      report(status, items.length ? '' : '暂无')
       updatePrefs({ danmaku: true })
     } catch (e) {
-      if (!ac.signal.aborted) report(message(e))
+      if (!ac.signal.aborted) report(message(e), transient(e) ? '待重试' : '未匹配')
     }
   }
-  const visibleDots = useMemo(() => filterDan(dots, prefs), [dots, prefs])
+  const visibleDots = useMemo(() => filterDan(dots, prefs), [
+    dots, prefs.muteWords, prefs.danmakuSources, prefs.danmakuScroll, prefs.danmakuBottom,
+    prefs.danmakuTop, prefs.danmakuUnique,
+  ])
   return {
     visibleDots,
+    phase,
+    pending: phase === '匹配中' || phase === '加载中',
     captions,
     dots,
     status,
     name,
     load,
     importFile,
+    rematch: auto && id && id > 0 && target ? () => {
+      requestRef.current?.abort()
+      manual.current = false
+      refresh.current = true
+      if (!ready) capRetry?.()
+      retry(n => n + 1)
+    } : undefined,
     clear: (sub: boolean) => {
       if (sub) {
+        chosen.current.sub = undefined
         caption([])
         rename('')
       } else {
+        manual.current = true
         requestRef.current?.abort()
+        matched.current.clear()
+        if (media?.order) chosen.current.dan = { items: [], status: '' }
         dan([])
         report('')
       }
@@ -445,7 +562,9 @@ export function TextDialog({
   const [series, choose] = useState<Series>()
   const [filter, setFilter] = useState('')
   const [start, page] = useState(1)
-  const cap = useData<Capabilities>('capabilities', {}, !sub)
+  const shared = useContext(ServerCapabilities)
+  const fallback = useData<Capabilities>('capabilities', {}, !sub && (!shared || (hosted && !cloud)), 5000)
+  const cap = hosted && !cloud ? fallback : shared ?? fallback
   const multi = !!cap.data?.danmakuProviders
   const [signed, setSigned] = useState(false)
   const results = useData<{ animes: Series[]; errorMessage?: string }>('danmaku',
@@ -505,7 +624,7 @@ export function TextDialog({
         <p className="hint">
           {sub
             ? tracks.name
-            : tracks.status ||
+            : tracks.status || cap.error ||
               (!cap.data?.danmaku && !cap.loading
                 ? (cloud ? '服务器尚未启用在线弹幕源。' : '在线弹幕需要配置弹弹play凭据，也可导入弹幕文件。')
                 : '')}
@@ -551,6 +670,14 @@ export function TextDialog({
         </>
       )}
       {tab === '显示设置' && <DanmakuOptions />}
+      {!sub && tab === '在线匹配' && tracks.dots.length > 0 && !tracks.visibleDots.length && (
+        <button className="link" onClick={() => set('显示设置')}>弹幕已全部过滤，检查显示设置</button>
+      )}
+      {tab === '在线匹配' && (tracks.rematch || cap.error) && (
+        <button className="link" disabled={tracks.pending || cap.loading} onClick={tracks.rematch ?? cap.retry}>
+          {cap.error ? '重试连接弹幕源' : '重新匹配本集'}
+        </button>
+      )}
       {tab === '在线匹配' && cap.data?.danmaku && (
         <>
           {multi ? (

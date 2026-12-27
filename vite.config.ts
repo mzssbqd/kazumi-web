@@ -58,7 +58,8 @@ export default defineConfig({
       generateBundle(_, bundle) {
         const version = JSON.parse(readFileSync('package.json', 'utf8')).version
         const code = Object.keys(bundle).find((file) => /^assets\/index-.*\.js$/.test(file))
-        const assets = Object.keys(bundle).filter((f) => f.startsWith('assets/'))
+        // Fetch profile scenes only when displayed, never all three on worker install.
+        const assets = Object.keys(bundle).filter(f => f.startsWith('assets/') && !/^assets\/profile-.*\.webp$/.test(f))
         const publicFiles = [
           'symbol.svg',
           'fonts/display.woff2',

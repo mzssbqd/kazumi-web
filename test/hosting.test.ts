@@ -1,3 +1,4 @@
+import { gunzipSync } from 'node:zlib'
 import { strict as assert } from 'node:assert'
 import { once } from 'node:events'
 import { mkdtempSync, rmdirSync } from 'node:fs'
@@ -228,4 +229,47 @@ test('private Unix ingress still requires the HTTPS proxy and the original host'
   assert.equal(await post({ host: 'other.example.org' }), 403)
   assert.equal(await post({ 'x-forwarded-proto': 'http' }), 403)
   assert.equal(await post({ origin: 'https://other.example.org' }), 403)
+})
+
+test('large danmaku responses respect gzip negotiation and retain timing and text', async t => {
+  const app = makeServer({ origin })
+  app.listen(0, '127.0.0.1')
+  await once(app, 'listening')
+  t.after(() => { app.closeAllConnections(); app.close() })
+  const addr = app.address()
+  assert(addr && typeof addr !== 'string')
+  const xml = '<i><chatid>27</chatid>' +
+    Array.from({ length: 1000 }, (_, i) => '<d p="' + i + ',1,25,16777215">测试弹幕' + i + '</d>').join('') + '</i>'
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    assert.equal(url, 'https://comment.bilibili.com/27.xml')
+    return new Response(xml)
+  })
+  for (const accept of ['gzip', 'br, gzip;q=0.0']) {
+    const reply = await new Promise<import('node:http').IncomingMessage>((resolve, reject) => {
+      const req = request({
+        hostname: '127.0.0.1', port: addr.port, method: 'POST', path: '/api/danmaku',
+        headers: {
+          host: new URL(origin).host, origin, 'content-type': 'application/json',
+          'x-kazumi': 'web', 'x-forwarded-proto': 'https', 'sec-fetch-site': 'same-origin',
+          'accept-encoding': accept,
+        },
+      }, resolve)
+      req.on('error', reject)
+      req.end(JSON.stringify({ episode: 27, source: 'Bilibili' }))
+    })
+    assert.equal(reply.statusCode, 200)
+    assert.equal(reply.headers.vary, 'Accept-Encoding')
+    assert.equal(reply.headers['cache-control'], 'no-store')
+    const chunks: Buffer[] = []
+    for await (const chunk of reply) chunks.push(chunk)
+    const body = Buffer.concat(chunks)
+    if (accept === 'gzip') {
+      assert.equal(reply.headers['content-encoding'], 'gzip')
+      assert(body.length < Buffer.byteLength(xml) / 2)
+      assert.deepEqual(JSON.parse(gunzipSync(body).toString()), { xml })
+    } else {
+      assert.equal(reply.headers['content-encoding'], undefined)
+      assert.deepEqual(JSON.parse(body.toString()), { xml })
+    }
+  }
 })

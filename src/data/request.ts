@@ -2,7 +2,7 @@ import { ruleURL } from '../rules/repository.ts'
 import { cloud, hosted } from './prefs.ts'
 import { getPrefs } from './store.ts'
 import { logEvent } from './diagnostics.ts'
-import { useEffect, useState, useSyncExternalStore } from 'react'
+import { createContext, useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 
 const network = (fn: () => void) => {
   window.addEventListener('online', fn)
@@ -16,7 +16,15 @@ export const useOnline = () => useSyncExternalStore(network, () => navigator.onL
 export function message(e: unknown) {
   return e instanceof Error ? e.message : String(e)
 }
-export async function request<T>(action: string, payload: unknown = {}, signal?: AbortSignal): Promise<T> {
+export class RequestError extends Error {
+  status: number
+  constructor(message: string, status: number, options?: ErrorOptions) {
+    super(message, options)
+    this.status = status
+  }
+}
+export async function request<T>(action: string, payload: unknown = {}, signal?: AbortSignal,
+  stream?: (body: ReadableStream<Uint8Array>) => Promise<T>): Promise<T> {
   const start = performance.now()
   let status = 0
   const rules = cloud && !(payload as { mirror?: boolean } | null)?.mirror && ruleURL(action, payload)
@@ -41,6 +49,7 @@ export async function request<T>(action: string, payload: unknown = {}, signal?:
           headers: {
             'content-type': 'application/json',
             'X-Kazumi': 'web',
+            ...(stream && { accept: 'text/event-stream' }),
             ...(!hosted && getPrefs().catalogProxy && { 'X-Kazumi-Proxy': '1' }),
           },
           body: JSON.stringify(payload),
@@ -50,13 +59,14 @@ export async function request<T>(action: string, payload: unknown = {}, signal?:
     if (!res.ok) {
       if (rules) throw Error('规则仓库返回 HTTP ' + status + '，可在设置中切换镜像')
       const msg = await res.text()
-      throw Error(
+      throw new RequestError(
         msg.startsWith('{')
           ? (JSON.parse(msg).error ?? '请求失败 ' + res.status)
-          : '服务暂时不可用 (' + res.status + ')',
+          : '服务暂时不可用 (' + res.status + ')', status,
       )
     }
-    const result = await res.json()
+    const result = stream && res.body && res.headers.get('content-type')?.startsWith('text/event-stream')
+      ? await stream(res.body) : await res.json()
     logEvent(action, 'HTTP ' + status, false, start)
     return result
   } catch (e) {
@@ -68,7 +78,7 @@ export async function request<T>(action: string, payload: unknown = {}, signal?:
         start,
       )
     if (!status && !signal?.aborted)
-      throw Error(
+      throw new RequestError(
         navigator.onLine
           ? rules
             ? '无法连接规则仓库，可在设置中切换镜像'
@@ -76,7 +86,7 @@ export async function request<T>(action: string, payload: unknown = {}, signal?:
               ? '暂时无法连接站点，请稍后重试'
               : '无法连接本机服务，请检查服务是否运行'
           : '设备已离线，可在离线缓存中继续观看',
-        { cause: e },
+        0, { cause: e },
       )
     throw e
   }
@@ -107,8 +117,17 @@ export function useData<T>(action: string, payload: unknown = {}, enabled = true
     }
   }, [action, key, enabled, refresh, timeoutMs])
   const result = state.key === key && enabled ? state : {}
-  return { ...result, loading: enabled && state.key !== key, retry: () => setRefresh((v) => v + 1) }
+  const retry = useCallback(() => setRefresh((v) => v + 1), [])
+  return { ...result, loading: enabled && state.key !== key, retry }
 }
+export type Capabilities = {
+  ai?: boolean
+  proxy?: boolean
+  danmaku?: boolean
+  danmakuSource?: string
+  danmakuProviders?: string[]
+}
+export const ServerCapabilities = createContext<ReturnType<typeof useData<Capabilities>> | null>(null)
 export function saveFile(content: Blob | string, name: string, type = 'application/json') {
   const a = document.createElement('a')
   a.href = URL.createObjectURL(typeof content === 'string' ? new Blob([content], { type }) : content)

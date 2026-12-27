@@ -151,6 +151,8 @@ export function DownloadDialog({
 }
 export function PlayingOptions({
   video,
+  systemFullscreen,
+  webLandscape,
   playback,
   heatHint,
   media,
@@ -158,6 +160,8 @@ export function PlayingOptions({
   until,
   timer,
 }: {
+  systemFullscreen: () => void
+  webLandscape?: () => void
   until: number
   timer: (n: number) => void
   video: VideoRef
@@ -213,14 +217,18 @@ export function PlayingOptions({
             className="subtle"
             onClick={() => {
               close()
-              video.current?.webkitEnterFullscreen?.()
+              if (webLandscape) webLandscape()
+              else systemFullscreen()
             }}
           >
             <MonitorPlay size={18} />
-            系统全屏
+            {webLandscape ? '网页横屏' : '系统全屏'}
           </button>
         )}
       </div>
+      {native && webLandscape && (
+        <p className="hint">网页横屏保留弹幕、高能条和字幕。右下角的系统全屏只显示视频和系统控件。</p>
+      )}
       {qualities.length > 1 && (
         <Option label="画质">
           <Picker label="画质" value={quality} options={videoLevels(qualities)} onChange={changeLevel} />

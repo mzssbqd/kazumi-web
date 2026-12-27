@@ -12,7 +12,7 @@ import {
   X,
 } from 'lucide-react'
 import { type Show, episodeKinds, index, sourceTitle } from '../data/model.ts'
-import { getLibrary, getPrefs, getRules, useLibrary, watches, usePrefs } from '../data/store.ts'
+import { getLibrary, getPrefs, getRules, useLibraryItem, watches, usePrefs } from '../data/store.ts'
 import { useView } from '../data/navigation.ts'
 import { useData, message } from '../data/request.ts'
 import { type Match, type Rule } from '../rules/engine.ts'
@@ -87,7 +87,7 @@ export function WatchPage({ id, params }: { id: number; params: URLSearchParams 
   const archive = useArchive()
   const existing = archive.saved.find((v) => v.id === params.get('cache') && v.show.id === id)
   const prefs = usePrefs()
-  const lib = useLibrary()
+  const savedItem = useLibraryItem(id)
   const [recent] = useState(() => {
     const items = watches(getLibrary(), false).filter((w) => w.show.id === id)
     return items.find((v) => v.at === Number(params.get('resume'))) || items[0]
@@ -95,7 +95,7 @@ export function WatchPage({ id, params }: { id: number; params: URLSearchParams 
   const showInfo = useData<Show>('detail', { id }, id > 0 && !params.has('cache'), 10_000)
   const [custom, setCustom] = useState<Show>()
   const show =
-    custom || existing?.show || showInfo.data || index.get(id) || lib.items[id]?.show || recent?.show
+    custom || existing?.show || showInfo.data || index.get(id) || savedItem?.show || recent?.show
   const [media, screen] = useState<Playback>(),
     [pick, set] = useState<Pick>()
   // Keep the user's episode order even if a backup line is sorted differently.

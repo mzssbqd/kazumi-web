@@ -7,7 +7,7 @@ kazumi-web/
 ├── src/
 │   ├── main.tsx、server-main.ts       应用框架与账号版启动入口
 │   ├── data/                          作品模型、浏览器存储、账号与备份合并
-│   ├── ui/                            发现、搜索、详情、番单、个人中心和设置
+│   ├── ui/                            发现、搜索、详情、番单、个人主页和设置
 │   ├── rules/                         规则导入校验、匹配和分集解析
 │   ├── player/                        播放、换源、弹幕、字幕、投屏与缓存
 │   └── sw.js                          离线资源与媒体范围请求
@@ -32,7 +32,9 @@ kazumi-web/
 
 首页由 `src/data/useDaily.ts` 在浏览器中挑选每日作品。普通搜索由 `src/data/search.ts` 识别别名和季度，`src/ui/results.tsx` 展示结果。启用 AI 后，`src/ui/ask.tsx` 通过 `/api/ask` 请求独立的 `server/ask/service.ts` 服务。
 
-播放请求从 `src/player/watch.tsx` 进入，`src/rules/extract.ts` 查找匹配分集，`src/player/failover.ts` 核对候选来源。`stage.tsx` 负责画面和交互，`playback.ts` 管理媒体加载。
+账号版的个人主页由 `src/ui/center.tsx` 和 `src/ui/center.css` 渲染。三种样式共用 `src/data/overview.ts` 汇总的收藏、短评和播放记录。`src/data/prefs.ts` 指定默认样式。封面插画按需加载，作品海报只读取本机缓存，缺图时按片名排版。
+
+播放请求从 `src/player/watch.tsx` 进入，`src/rules/extract.ts` 查找匹配分集，`src/player/failover.ts` 核对候选来源。`stage.tsx` 负责画面和交互，`playback.ts` 管理媒体加载。`overlay.tsx` 和 `danmaku.ts` 处理弹幕匹配、恢复和绘制，`scrub.tsx` 显示高能曲线与进度预览。
 
 ## 浏览器回归
 
@@ -41,6 +43,9 @@ kazumi-web/
 ```sh
 npx playwright install chromium webkit
 npm run test:browser
+npm run test:failover
+npm run test:resources
+node test/center.browser.mjs .local/failover
 ```
 
 登录回归还需安装 Caddy 2。执行 `npm run build:server` 后，将下面的路径替换为终端实际输出的目录。

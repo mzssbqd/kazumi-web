@@ -2,14 +2,10 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerE
 import type { Dan } from './text.ts'
 import { usePreview } from './preview.ts'
 import { prettyTime } from '../data/model.ts'
-import { clamp, move, type Playback, type VideoRef } from './playback.ts'
+import { clamp, move, playerPoint, type Playback, type VideoRef } from './playback.ts'
 
-export function Scrubber({ video, media, nativeHls, cache, lowMemory, time, length, buffer, controls, density, preview, offset = 0 }: {
-  cache: Map<number, string>; lowMemory: boolean
-  nativeHls?: boolean; density?: Dan[]; offset?: number; preview?: (active: boolean) => void
-  video: VideoRef; media?: Playback; time: number; length: number; buffer: number; controls: () => void
-}) {
-  const curve = useMemo(() => {
+export function useHeatCurve(density: Dan[] | undefined, offset: number, length: number) {
+  return useMemo(() => {
     if (!density?.length || !length || !Number.isFinite(length)) return
     const bins = Array<number>(100).fill(0)
     for (const dot of density) {
@@ -25,6 +21,13 @@ export function Scrubber({ video, media, nativeHls, cache, lowMemory, time, leng
     })
     return 'M0 20 ' + segments.join(' ') + ' L100 20'
   }, [density, offset, length])
+}
+
+export function Scrubber({ video, media, nativeHls, cache, lowMemory, time, length, buffer, controls, curve, preview }: {
+  cache: Map<number, string>; lowMemory: boolean
+  nativeHls?: boolean; curve?: string; preview?: (active: boolean) => void
+  video: VideoRef; media?: Playback; time: number; length: number; buffer: number; controls: () => void
+}) {
   const pointer = useRef<number | null>(null)
   const [target, setTarget] = useState<number | null>(null)
   const hovering = target != null
@@ -33,8 +36,8 @@ export function Scrubber({ video, media, nativeHls, cache, lowMemory, time, leng
   const native = !!(nativeHls && media)
   const { frame, failed, nativeVideo } = usePreview(video, media, target, native, cache, lowMemory)
   const point = (e: PointerEvent<HTMLInputElement>) => {
-    const track = e.currentTarget.getBoundingClientRect()
-    return clamp((e.clientX - track.left) / track.width, 0, 1) * length
+    const { x, width } = playerPoint(e)
+    return clamp(x / width, 0, 1) * length
   }
   const commit = (at: number) => {
     if (video.current) move(video.current, at)

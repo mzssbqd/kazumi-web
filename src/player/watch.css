@@ -665,8 +665,15 @@ body:has(.panel-sheet) {
   --accent-text: var(--accent-day);
   --wash: #eeece6;
 }
+/* The fullscreen element itself cannot rotate. Turn its child stage instead. */
+.fullscreen-frame {
+  display: contents;
+}
+.fullscreen-frame:fullscreen {
+  display: block;
+}
 .stage.theater,
-.stage:fullscreen {
+.fullscreen-frame:fullscreen .stage {
   position: fixed;
   inset: 0;
   width: 100%;
@@ -873,8 +880,79 @@ body:has(.theater) {
   background: linear-gradient(transparent, #000d);
   pointer-events: none;
 }
+.theater {
+  --player-top: max(12px, env(safe-area-inset-top));
+  --player-bottom: max(12px, env(safe-area-inset-bottom));
+  --curve-height: clamp(14px, 3cqw, 30px);
+}
+.theater .stage-top {
+  padding-top: var(--player-top);
+}
 .theater .control-bar {
-  padding-bottom: max(12px, env(safe-area-inset-bottom));
+  padding-bottom: var(--player-bottom);
+}
+/* The canvas redraws at its available size when the player chrome changes. */
+.theater.visible {
+  --text-top: calc(var(--player-top) + 40px);
+  --text-bottom: calc(var(--player-bottom) + 60px + var(--curve-height));
+}
+.theater.visible .barrage {
+  top: var(--text-top);
+  height: calc(100% - var(--text-top) - var(--text-bottom));
+}
+@media (pointer: coarse) {
+  .stage.theater {
+    --player-top: max(4px, env(safe-area-inset-top));
+    --player-bottom: max(6px, env(safe-area-inset-bottom));
+    --curve-height: 12px;
+  }
+  .theater .stage-top {
+    padding-bottom: 18px;
+  }
+  .theater .control-bar {
+    padding-top: 20px;
+  }
+  .theater .control-bar .volume-slider {
+    display: none;
+  }
+  .theater .control-bar input {
+    --rail-height: 4px;
+    --knob: 11px;
+  }
+  .theater .center-play {
+    width: 48px;
+    height: 48px;
+  }
+  @container (min-width: 520px) {
+    .theater .control-line .mini-play {
+      display: inline-flex;
+    }
+    .theater .transport:has([aria-label='暂停']) {
+      display: none;
+    }
+  }
+}
+@media (orientation: portrait) and (pointer: coarse) {
+  .stage.theater,
+  .fullscreen-frame:fullscreen .stage {
+    --player-turned: 1;
+    --player-top: max(4px, env(safe-area-inset-right));
+    --player-bottom: max(6px, env(safe-area-inset-left));
+    width: 100dvh;
+    height: 100dvw;
+    inset: 0 auto auto 100%;
+    transform-origin: top left;
+    transform: rotate(90deg);
+  }
+  .theater :is(.stage-top, .control-bar) {
+    padding-left: max(18px, env(safe-area-inset-top));
+    padding-right: max(18px, env(safe-area-inset-bottom));
+  }
+  /* Modal dialogs live in the browser's top layer, outside the stage transform. */
+  .stage.theater dialog:modal {
+    rotate: 90deg;
+    max-height: calc(100dvw - 32px);
+  }
 }
 .control-line,
 .control-bar input {
@@ -1451,7 +1529,7 @@ body:has(.theater) {
 .dan-curve {
   position: absolute;
   bottom: calc(50% + 3px);
-  height: clamp(14px, 3cqw, 30px);
+  height: var(--curve-height, clamp(14px, 3cqw, 30px));
   width: 100%;
   fill: color-mix(in srgb, var(--accent) 54%, transparent);
   filter: drop-shadow(0 1px 1px #0009);

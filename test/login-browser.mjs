@@ -66,6 +66,123 @@ async function http(path, status, headers = {}, body) {
   assert.equal(res.headers['www-authenticate'], undefined)
   return res.headers
 }
+// Hold replies already accepted by the gateway. A later sign-in changes the shared cookie
+// without changing the document that started the requests.
+async function checkDelayedIdentity() {
+  for (const mode of ['resume', 'boot', 'background', 'logout', 'late-main']) {
+    const context = await browser.newContext()
+    try {
+      const page = await context.newPage()
+      page.setDefaultTimeout(7000)
+      const errors = []
+      page.on('pageerror', e => errors.push(e.message))
+      const main = Promise.withResolvers()
+      if (mode === 'late-main') await page.route(/\/assets\/main-.*\.js$/, async route => {
+        await main.promise
+        await route.continue()
+      })
+      await page.addInitScript(mode => {
+        if (location.pathname !== '/' || sessionStorage.race) return
+        sessionStorage.race = 'started'
+        let visible = mode !== 'background'
+        Object.defineProperty(document, 'visibilityState', { get: () => visible ? 'visible' : 'hidden' })
+        window.visibility = value => {
+          visible = value
+          document.dispatchEvent(new Event('visibilitychange'))
+        }
+        const send = window.fetch
+        let checks = 0
+        window.fetch = async (url, options) => {
+          if (url !== '/api/profile') return send(url, options)
+          const q = JSON.parse(options.body)
+          // The regular poll must not resolve this race for the identity check.
+          if (q.scope) {
+            window.sentScoped = true
+            return new Promise(() => {})
+          }
+          const response = await send(url, options)
+          if (mode === 'boot' && q.op === 'read') await new Promise(resolve => { window.releaseBoot = resolve })
+          if (mode !== 'boot' && q.op === 'identity') {
+            if ((mode === 'resume' || mode === 'logout') && ++checks === 1) {
+              const read = response.json.bind(response)
+              response.json = async () => {
+                const value = await read()
+                await new Promise(resolve => { window.releaseOld = resolve })
+                return value
+              }
+            } else await new Promise(resolve => { window.releaseNew = resolve })
+          }
+          return response
+        }
+      }, mode)
+      await page.goto(origin + '/#/my')
+      await page.getByLabel('账号', { exact: true }).fill('fixture')
+      await page.getByLabel('密码', { exact: true }).fill(password)
+      await page.getByRole('button', { name: '登录' }).click()
+      if (mode === 'late-main') {
+        await page.waitForFunction(() => document.documentElement.dataset.profile && document.querySelector('#server-account'))
+        await page.evaluate(() => {
+          const key = 'kazumi:library:' + document.documentElement.dataset.profile + ':0'
+          localStorage.setItem(key, JSON.stringify({
+            schema: 1, items: {}, history: {}, cleared: 0, shield: { at: 1, text: '尚未同步' },
+          }))
+        })
+      } else if (mode === 'boot') await page.waitForFunction(() => window.releaseBoot && document.querySelector('#server-account'))
+      else if (mode === 'background') await page.locator('.viewing-center').waitFor({ state: 'attached' })
+      else {
+        await page.locator('.viewing-center').waitFor()
+        await page.evaluate(() => { window.visibility(false); window.visibility(true) })
+        await page.waitForFunction(() => !!window.releaseOld)
+      }
+      if (mode === 'logout' || mode === 'late-main') {
+        // Keep the old document alive when navigation to the sign-in page fails.
+        await page.route(origin + '/login', route => route.fulfill({ status: 204 }))
+        const left = page.waitForResponse(r => r.url() === origin + '/login' && r.status() === 204)
+        await page.evaluate(() => {
+          const channel = new BroadcastChannel('kazumi-session')
+          channel.postMessage('logout')
+          channel.close()
+        })
+        await left
+        if (mode === 'late-main') {
+          main.resolve()
+          await page.locator('#root > p, .viewing-center').first().waitFor({ state: 'attached' })
+          assert(!await page.evaluate(() => window.sentScoped))
+          assert.equal(await page.locator('.viewing-center').count(), 0)
+        } else await page.evaluate(() => window.releaseOld())
+        assert(await page.evaluate(() => document.documentElement.hidden))
+        assert(!await page.locator('.viewing-center').isVisible())
+        assert.deepEqual(errors, [])
+        continue
+      }
+      if (mode !== 'background') await page.evaluate(() => window.visibility(false))
+      const switched = await page.evaluate(async password => {
+        const reply = await fetch('/login', {
+          method: 'POST', redirect: 'manual', referrerPolicy: 'same-origin',
+          body: new URLSearchParams({ username: 'fixture-two', password }),
+        })
+        return reply.type
+      }, password)
+      assert.equal(switched, 'opaqueredirect')
+      await page.evaluate(() => window.visibility(true))
+      if (mode === 'boot') {
+        await page.waitForFunction(() => !!document.documentElement.dataset.profile)
+        await page.evaluate(() => window.releaseBoot())
+      } else {
+        await page.waitForFunction(() => !!window.releaseNew)
+        if (mode === 'resume') await page.evaluate(() => window.releaseOld())
+        assert(!await page.locator('.viewing-center').isVisible())
+        await page.evaluate(() => window.releaseNew())
+      }
+      await page.getByRole('heading', { name: 'fixture-two', exact: true }).waitFor()
+      assert.deepEqual(errors, [])
+    } finally {
+      await context.close()
+    }
+  }
+  console.log('Delayed profile, identity and main module responses remain isolated after account changes and logout')
+}
+
 // WebKit has no Chromium host resolver rules. Tunnel only the fixture origin to local Caddy.
 async function mobileLogin() {
   const proxy = createProxy((_, res) => res.writeHead(403).end())
@@ -95,11 +212,14 @@ async function mobileLogin() {
     await page.getByRole('button', { name: '登录', exact: true }).click()
     assert.equal((await initial).status(), 200)
     await page.locator('.bottom-nav [href="#/my"]').click()
-    await page.locator('.viewing-center').waitFor()
+    await page.locator('.viewing-center[data-layout=journal]').waitFor()
+    await page.getByRole('button', { name: '主页样式' }).click()
+    await page.getByRole('dialog').getByRole('button', { name: /屋顶放映室/ }).click()
+    await page.locator('.viewing-center[data-layout=night]').waitFor()
     const refreshed = readProfile()
     await page.reload()
     assert.equal((await refreshed).status(), 200)
-    await page.locator('.viewing-center').waitFor()
+    await page.locator('.viewing-center[data-layout=night]').waitFor()
     await page.goto(origin + '/#/ask')
     await page.locator('.ask-setup a').click()
     await page.getByText('未配置', { exact: true }).waitFor()
@@ -207,6 +327,7 @@ try {
       '--ignore-certificate-errors',
     ],
   })
+  await checkDelayedIdentity()
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } })
   context.setDefaultTimeout(7500)
   const page = await context.newPage()
@@ -322,6 +443,7 @@ try {
   }
   await signIn('fixture')
   await stats(desktop, '0')
+  assert.equal(await desktop.locator('.viewing-center').getAttribute('data-layout'), 'journal')
   assert.equal(await desktop.evaluate(() => document.documentElement.dataset.profile), owner)
   const homeProfile = p => p.getByRole('link', { name: '个人主页', exact: true })
   await desktop.goto(origin + '/#/home')

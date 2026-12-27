@@ -1,19 +1,36 @@
 import { lazy, Suspense } from 'react'
+import { logEvent } from '../data/diagnostics.ts'
 import { Settings } from './settings.tsx'
 import { Downloads } from './downloads.tsx'
 import { Detail } from './detail.tsx'
-import { WatchPage } from '../player/watch.tsx'
 import { Back, Empty } from './shared.tsx'
 import { History, Shelf } from './collection.tsx'
 import { Search, Calendar } from './search.tsx'
 
+// Failed module loads may be cached until navigation. Keep a way back and reload this URL on request.
+function loadFailure(name: string) {
+  logEvent(name, '页面资源加载失败', true)
+  return { default: () => (
+    <div className="wrap" role="alert">
+      <Back />
+      <Empty title={name + '加载失败'}>
+        <p>请检查网络连接后重试。</p>
+        <button className="btn primary" onClick={() => location.reload()}>重新加载</button>
+      </Empty>
+    </div>
+  ) }
+}
+const WatchPage = lazy(() => import('../player/watch.tsx')
+  .then(({ WatchPage }) => ({ default: WatchPage })).catch(() => loadFailure('播放器')))
 const Ask = import.meta.env.MODE !== 'sites' ? lazy(() => import('./ask.tsx')) : null
-const Center = import.meta.env.MODE === 'cloud' ? lazy(() => import('./center.tsx')) : null
+// Preload once after authentication for in-tab outages. This route must never block the rest of the app.
+const profile = import.meta.env.MODE === 'cloud' ? import('./center.tsx').catch(() => loadFailure('个人主页')) : null
+const Center = profile ? lazy(() => profile) : null
 
 export function Pages({ page, id, params, ai }: { ai?: boolean; page: string; id: number; params: URLSearchParams }) {
   if (page === 'my' && Center)
     return (
-      <Suspense fallback={<p className="wrap">正在打开个人中心…</p>}>
+      <Suspense fallback={<p className="wrap">正在打开个人主页…</p>}>
         <Center />
       </Suspense>
     )
@@ -21,9 +38,12 @@ export function Pages({ page, id, params, ai }: { ai?: boolean; page: string; id
     case 'shelf':
       return <Shelf params={params} />
     case 'play':
-      return <WatchPage id={id} params={params} />
     case 'open':
-      return <WatchPage id={0} params={params} />
+      return (
+        <Suspense fallback={<p className="wrap" role="status">正在打开播放器…</p>}>
+          <WatchPage id={page === 'open' ? 0 : id} params={params} />
+        </Suspense>
+      )
     case 'show':
       return <Detail id={id} />
     case 'settings':

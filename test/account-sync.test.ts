@@ -6,6 +6,7 @@ import test, { type TestContext } from 'node:test'
 import { ServiceError } from '../server/metadata.ts'
 import { profileStore } from '../server/profiles.ts'
 import { AccountSync, ProfileError, type Command } from '../src/data/account.ts'
+import { watchKey } from '../src/data/model.ts'
 import { blank, type Snapshot } from '../src/data/sync.ts'
 
 const first = 'fixture/first'
@@ -31,6 +32,7 @@ async function setup(t: TestContext) {
       user, online: true, local: structuredClone(initial.data), resets: [] as string[],
       errors: [] as number[], commands: [] as Command[],
       beforeWrite: async () => {},
+      afterReply: async (_: Command) => {},
     }
     const sync = new AccountSync(initial, () => state.local, (value) => {
       state.local = value
@@ -42,7 +44,9 @@ async function setup(t: TestContext) {
       state.commands.push(command)
       if (command.op === 'write') await state.beforeWrite()
       try {
-        return await store(state.user, command)
+        const reply = await store(state.user, command)
+        await state.afterReply(command)
+        return reply
       } catch (error) {
         if (!(error instanceof ServiceError)) throw error
         state.errors.push(error.status)
@@ -197,6 +201,37 @@ test('a local edit made in flight survives the first write response', { timeout:
   assert.deepEqual((await read()).data, phone.state.local)
 })
 
+test('progress and collection ties retain the server rows, then a clear fences out stale history', async t => {
+  const { open, read } = await setup(t)
+  const first = await open(), second = await open()
+  first.add(1)
+  const item = first.state.local.items[1]
+  const entry = { rule: 'A', title: 'Test 1', source: 'test', road: 0, episode: 0, label: '1' }
+  const key = watchKey(1, entry)
+  const watch = { show: item.show, entry, seconds: 30, duration: 120, at: 100, complete: false }
+  first.state.local = { ...first.state.local, history: { [key]: watch } }
+  assert(await first.sync.run())
+  second.state.local = {
+    ...second.state.local,
+    items: { 1: { ...item, favorite: false } },
+    history: { [key]: { ...watch, seconds: 90 } },
+  }
+  assert(await second.sync.run())
+  assert.deepEqual(second.state.local, first.state.local)
+  assert.equal((await read()).revision, 1)
+  const updated = { ...watch, at: 101, seconds: 80 }
+  second.state.local = { ...second.state.local, history: { [key]: updated } }
+  assert(await second.sync.run())
+  assert.equal(second.state.local.history[key], updated)
+  assert.equal((await read()).data.history[key].seconds, 80)
+  first.state.local = { ...first.state.local, cleared: 101, history: {} }
+  assert(await first.sync.run())
+  assert(await second.sync.run())
+  assert.deepEqual(second.state.local.history, {})
+  assert.equal(second.state.local.cleared, 101)
+  assert.equal((await read()).revision, 3)
+})
+
 test('restore invalidates older devices before stale changes can refill the account', async (t) => {
   const { open, read } = await setup(t)
   const desktop = await open()
@@ -235,6 +270,96 @@ test('a 403 after switching accounts blocks the old client and its pending write
   assert.deepEqual((await read()).data, blank)
   assert.deepEqual((await read(second)).data, other.state.local)
 })
+
+test('switching accounts between the revision check and write rejects queued edits and backups',
+  { timeout: 3000 }, async t => {
+    const { open, read } = await setup(t)
+    const old = await open(), other = await open(second)
+    other.add(2)
+    assert(await other.sync.run())
+    const before = await read(second)
+    const sent = gate(), resume = gate()
+    old.state.beforeWrite = async () => { sent.release(); await resume.wait }
+    old.add(1)
+    const firstWrite = old.sync.run()
+    await sent.wait
+    old.state.user = second
+    const pendingBackup = old.sync.run('backup')
+    const pendingEdit = old.sync.run({
+      original: old.sync.personal(), personal: { nickname: '甲', bio: '', avatar: 'cat' },
+    })
+    resume.release()
+    assert.deepEqual(await Promise.all([firstWrite, pendingBackup, pendingEdit]), [false, false, false])
+    assert.deepEqual(old.state.commands.map(c => c.op), ['read', 'write'])
+    assert.deepEqual(old.state.errors, [403])
+    assert.deepEqual(old.state.resets, ['session'])
+    assert.deepEqual((await read()).data, blank)
+    assert.deepEqual(await read(second), before)
+  })
+
+for (const op of ['read', 'write', 'edit', 'backup', 'restore'] as const) {
+  test(`a late ${op} reply after logout cannot update the old client or start a queued backup`,
+    { timeout: 3000 }, async t => {
+      const { open, read } = await setup(t)
+      const old = await open()
+      let point: number | undefined
+      if (op === 'restore') {
+        assert(await old.sync.run('backup'))
+        point = old.sync.snapshot().backups[0]
+        old.add(1)
+        assert(await old.sync.run())
+      } else if (op === 'read') {
+        const peer = await open()
+        peer.add(1)
+        assert(await peer.sync.run())
+      } else if (op === 'write') old.add(1)
+
+      // The server has committed the operation under the original account before logout.
+      const sent = gate(), resume = gate()
+      old.state.afterReply = async cmd => {
+        if (cmd.op === op) { sent.release(); await resume.wait }
+      }
+      const personal = { nickname: '甲', bio: '只属于甲', avatar: 'cat' }
+      const pending = op === 'edit' ? old.sync.run({ original: old.sync.personal(), personal })
+        : old.sync.run(op === 'write' ? 'read' : op, point)
+      await sent.wait
+      const queued = old.sync.run('backup')
+      old.sync.stop()
+      old.state.user = second
+      const remote = structuredClone(old.sync.remote)
+      const status = old.sync.snapshot()
+      const count = old.state.commands.length
+      resume.release()
+      assert.deepEqual(await Promise.all([pending, queued]), [false, false])
+      assert.deepEqual(old.sync.remote, remote)
+      assert.equal(old.sync.snapshot(), status)
+      assert.equal(old.state.commands.length, count)
+      assert.deepEqual(old.state.resets, [])
+      if (op === 'edit') assert.deepEqual((await read()).personal, personal)
+      if (op === 'restore') assert.equal((await read()).generation, 1)
+      assert.equal((await read(second)).revision, 0)
+    })
+}
+
+test('a late write conflict after logout cannot trigger a read from a stopped client',
+  { timeout: 3000 }, async t => {
+    const { open, read } = await setup(t)
+    const old = await open(), other = await open()
+    const sent = gate(), resume = gate()
+    old.state.beforeWrite = async () => { sent.release(); await resume.wait }
+    old.add(1)
+    const pending = old.sync.run()
+    await sent.wait
+    other.add(2)
+    assert(await other.sync.run())
+    old.sync.stop()
+    resume.release()
+    assert.equal(await pending, false)
+    assert.deepEqual(old.state.errors, [409])
+    assert.deepEqual(old.state.commands.map(c => c.op), ['read', 'write'])
+    assert.deepEqual(old.state.resets, [])
+    assert.deepEqual((await read()).data, other.state.local)
+  })
 
 test('same-record ties keep the server version, then a newer edit propagates to both clients', async (t) => {
   const { open, read } = await setup(t)

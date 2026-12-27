@@ -36,7 +36,7 @@ import { episodeAt, type Pick } from './source.ts'
 import { isMedia } from '../rules/engine.ts'
 import { usePlayback, move, type Playback, type VideoRef } from './playback.ts'
 import { usePreviewCache } from './preview.ts'
-import { Scrubber } from './scrub.tsx'
+import { Scrubber, useHeatCurve } from './scrub.tsx'
 import { useInteraction } from './controls.ts'
 import { type useCaptions, Overlays, TextDialog, sendNote } from './overlay.tsx'
 import type { LiveNote, RoomSession } from './together.tsx'
@@ -163,6 +163,8 @@ export function Stage({
     if (ui.full) await ui.fullscreen()
     select()
   }
+  const curve = useHeatCurve(p.heatBar ? tracks.visibleDots : undefined, p.danmakuOffset, s.length)
+  const filtered = tracks.dots.length > 0 && !tracks.visibleDots.length
   const previewMedia = p.seekPreview ? media : undefined
   const previewCache = usePreviewCache(video, previewMedia, p.lowMemory)
   const [previewing, preview] = useState(false)
@@ -224,14 +226,11 @@ export function Stage({
       return
     reconnect(!pick?.relay)
   }
-  return (
-    <>
-      {lightsOff && <button className="restore-light" onClick={toggleLights}><Lightbulb size={16} />开灯</button>}
+  const screen = (
       <div
-        ref={ui.stage}
         className={'stage' + (ui.full ? ' theater' : '') + (visible ? ' visible' : '')}
         style={{ '--fit': p.fit, '--light': ui.brightness } as React.CSSProperties}
-        onMouseMove={() => ui.controls()}
+        onPointerMove={e => { if (e.pointerType === 'mouse' && !e.buttons) ui.controls() }}
       >
         <video
           key={media?.attempt}
@@ -338,7 +337,7 @@ export function Stage({
                   <Scrubber video={video} media={previewMedia} nativeHls={s.nativeHls}
                     cache={previewCache} lowMemory={p.lowMemory}
                     time={s.time} length={s.length}
-                    preview={preview} density={p.heatBar ? tracks.visibleDots : undefined} offset={p.danmakuOffset}
+                    preview={preview} curve={curve}
                     buffer={s.buffer} controls={ui.controls} />
                   <div className="control-line">
                     <button
@@ -406,7 +405,7 @@ export function Stage({
                 </div>
               </>
             )}
-            {s.time < p.intro && p.intro < s.length && (
+            {visible && s.time < p.intro && p.intro < s.length && (
               <button className="skip-intro" onClick={() => move(video.current!, p.intro)}>
                 <FastForward size={15} />
                 跳过片头
@@ -446,12 +445,16 @@ export function Stage({
         )}
         {dialog === '播放设置' && media && (
           <PlayingOptions
+            systemFullscreen={ui.systemFullscreen}
+            webLandscape={ui.webLandscape}
             until={until}
             timer={timer}
             video={video}
             media={media}
             playback={s}
-            heatHint={tracks.visibleDots.length ? `根据筛选后的 ${tracks.visibleDots.length} 条弹幕显示密度`
+            heatHint={tracks.visibleDots.length && !s.length ? '获取视频时长后显示高能条'
+              : tracks.visibleDots.length && p.heatBar && !curve ? '弹幕时间都在视频范围外，请检查集数和时间偏移'
+              : tracks.visibleDots.length ? `根据筛选后的 ${tracks.visibleDots.length} 条弹幕显示密度`
               : tracks.dots.length ? '弹幕已全部过滤，请检查弹幕显示设置'
               : !p.danmakuAuto ? '暂无弹幕，可在弹幕设置中开启自动匹配或手动选集'
               : tracks.status || '暂无弹幕，匹配后显示密度'}
@@ -480,13 +483,20 @@ export function Stage({
         {dialog === '外部播放' && media?.direct && <External media={media} close={close} />}
         {children}
       </div>
+  )
+  return (
+    <>
+      {lightsOff && <button className="restore-light" onClick={toggleLights}><Lightbulb size={16} />开灯</button>}
+      <div ref={ui.stage} className="fullscreen-frame">{screen}</div>
       {media && (
         <div className="media-toolbar">
           <div className="row dan-bar">
             <button className="dan-switch" aria-pressed={p.danmaku} aria-label="显示弹幕"
               onClick={toggleDanmaku} title={hint('danmaku')}>弹</button>
-            <button className="dan-options" title="弹幕设置" onClick={() => showDialog('弹幕')}>
-              <Settings size={17} />弹幕{tracks.dots.length ? ' ' + tracks.dots.length : ''}
+            <button className="dan-options" title={filtered ? '弹幕已全部过滤，请检查显示设置' : tracks.status || '弹幕设置'} onClick={() => showDialog('弹幕')}>
+              <Settings size={17} />弹幕{filtered ? ' · 已过滤' : tracks.dots.length ? ' ' + tracks.dots.length
+                : tracks.phase ? ' · ' + tracks.phase : ''}
+              {tracks.pending && <LoaderCircle size={14} className="spin" aria-hidden="true" />}
             </button>
             <form className="dan-compose" key={media.attempt} onSubmit={e => {
               e.preventDefault()

@@ -1,9 +1,9 @@
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { build } from 'vite'
 
 // Build locally. Only browser assets, runtime sources and platform-independent packages ship.
-mkdirSync('.local', { recursive: true })
+mkdirSync('.local', { recursive: true, mode: 0o700 })
 const root = mkdtempSync(resolve('.local', 'server-'))
 await build({
   mode: 'cloud',
@@ -105,4 +105,12 @@ await build({
     rolldownOptions: { output: { entryFileNames: 'service.mjs' } },
   },
 })
+// Compose mounts just this release read-only under a different UID. mkdtemp creates
+// a 0700 root and copied files retain checkout permissions. Keep the root private
+// until the whole runtime tree is ready. Credentials and profile data live elsewhere.
+for (const entry of readdirSync(root, { recursive: true, withFileTypes: true })) {
+  if (!entry.isDirectory() && !entry.isFile()) throw Error('发布包包含非常规文件 ' + entry.name)
+  chmodSync(resolve(entry.parentPath, entry.name), entry.isDirectory() ? 0o755 : 0o644)
+}
+chmodSync(root, 0o755)
 console.log('Server build: ' + root)

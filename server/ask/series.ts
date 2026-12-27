@@ -1,5 +1,5 @@
-import { index, type Show } from '../../src/data/model.ts'
-import { searchHits, searchIntent, titles } from '../../src/data/search.ts'
+import { index, normalize, shelf, type Show } from '../../src/data/model.ts'
+import { searchHits, searchIntent, searchPageSize, searchSeries, titles } from '../../src/data/search.ts'
 import { publicCatalog } from '../hosting.ts'
 import { cache, metadata } from '../metadata.ts'
 import { indexedSeasons, project } from './retrieve.ts'
@@ -12,30 +12,55 @@ const compilation = (s: Show) => [s.title, s.original, ...(titles.get(s.id) ?? [
   /总集篇|総集編|特[别別][編编][集辑輯]|特别篇|特別篇|特別編|回顾篇|\bRecap\b/i.test(t))
 const valid = (s: Show) => Number.isSafeInteger(s.id) && s.id > 0 && !!s.title
 
+type Preview = {
+  ordinary: Show[]
+  candidates: Show[]
+  total: number
+  next?: Promise<Show[] | undefined>
+  searchDeadline: AbortSignal
+  timeout: AbortSignal
+}
+
 // Use the same title matching as ordinary search. Named arcs need a real sequel relationship.
 // Never assign a season number to an unnumbered arc just because it aired later.
-export async function seriesFor(title: string, signal: AbortSignal, load = publicCatalog): Promise<Series | undefined> {
+export async function seriesFor(title: string, signal: AbortSignal, load = publicCatalog,
+  preview?: Preview): Promise<Series | undefined> {
   const intent = searchIntent(title)
   const local = index.get(intent.id ?? -1)
-  const timeout = AbortSignal.timeout(3200)
+  const timeout = preview?.timeout ?? AbortSignal.timeout(3200)
   let partial = false
   async function read<T>(action: string, args: Record<string, unknown>): Promise<T | undefined> {
+    const deadline = preview && action === 'search' ? preview.searchDeadline : timeout
     const fetch = () => metadata(action, args, {}, (url, init) =>
-      load(url, { ...init, signal: AbortSignal.any([signal, timeout]) }))
+      load(url, { ...init, signal: AbortSignal.any([signal, deadline]) }))
     try {
       return await (load === publicCatalog ? cache('series:' + action + JSON.stringify(args), fetch) : fetch()) as T
     } catch {
-      signal.throwIfAborted()
+      // A parallel page may settle before the relation walk. Propagate
+      // cancellation when joining both results in lookupSeries.
+      if (!preview) signal.throwIfAborted()
       partial = true
     }
   }
-  const found = await read<{ items: Show[] }>('search', { q: intent.keyword, sort: 'match', limit: 60 })
-  const byId = new Map((found?.items ?? []).filter(valid).map(s => [s.id, s]))
+  const query = { q: intent.keyword, sort: 'match', limit: preview ? searchPageSize : 60 }
+  const found = await read<{ items: Show[]; total: number }>('search', query)
+  const page = found?.items ?? []
+  preview?.ordinary.push(...page.slice(0, searchPageSize).filter(valid))
+  const byId = new Map(page.filter(valid).map(s => [s.id, s]))
   if (local) {
     const fresh = byId.get(local.id)
     byId.set(local.id, fresh ? { ...fresh, summary: local.summary, tags: [...new Set([...local.tags, ...fresh.tags])] } : local)
   }
   const hits = searchHits([...byId.values()], intent, 'match')
+  if (preview) {
+    preview.total = found?.total ?? 0
+    preview.candidates.push(...hits.filter(h => h.matches).map(h => h.show))
+    // The catalogue caps search pages at 20. Fetch one more page alongside
+    // the relation walk only when most of the first page matched the title.
+    if (found && found.total > searchPageSize && preview.candidates.length >= searchPageSize / 2)
+      preview.next = read<{ items: Show[] }>('search', { ...query, offset: searchPageSize }).then(next =>
+        next && searchHits(next.items.filter(valid), intent, 'match').filter(h => h.matches).map(h => h.show))
+  }
   const root = hits.find(h => h.exact && h.show.id === intent.id) ??
     hits.find(h => h.exact && serial(h.show)) ?? hits.find(h => h.season === 1) ?? hits.find(h => h.exact)
   if (!root || !serial(root.show)) return
@@ -119,4 +144,139 @@ export async function seriesFor(title: string, signal: AbortSignal, load = publi
     main: entries, seasonCount, extras: [...extras.values()].sort(byDate),
     partial: partial || queue.length > 0 || entries.some(r => !r.show.kind),
   }
+}
+
+function indexedFamily(prefix: string, minimum = 3) {
+  let count = 0
+  const key = prefix.toLowerCase()
+  for (const names of titles.values())
+    if (names.some(name => name.toLowerCase().startsWith(key)) && ++count >= minimum) return true
+  return false
+}
+
+// A short franchise name also needs independent evidence in the public title index.
+export function knownSeriesTitle(title: string) {
+  const key = normalize(title)
+  if (searchIntent(title).id) return true
+  // A shared slash-delimited title (e.g. Fate/…) is stronger than a word prefix.
+  if (/^[a-z0-9]{3,}$/i.test(title) && indexedFamily(key + '/')) return true
+  const matches = shelf.filter(s => normalize(s.title).endsWith(key))
+  return matches.length === 1 && indexedFamily(matches[0].title)
+}
+
+export const timelineBatchSize = 40
+export type Lookup = {
+  series?: Series
+  candidates: Show[]
+  ordinary: Show[]
+  more?: (signal: AbortSignal) => AsyncGenerator<Show[]>
+}
+
+// Inline title searches can use a franchise tag for renamed works. Only the
+// literal user title and the existing local alias index can initiate a lookup.
+export async function lookupSeries(title: string, signal: AbortSignal, load = publicCatalog): Promise<Lookup> {
+  const intent = searchIntent(title)
+  // Allow slow first connections without extending the follow-up crawl.
+  const bounded = AbortSignal.any([signal, AbortSignal.timeout(4500)])
+  const preview: Preview = {
+    candidates: [], ordinary: [], total: 0, searchDeadline: bounded, timeout: AbortSignal.timeout(2400),
+  }
+  const tag = title.trim()
+  let tagTotal = 0
+  const tagQuery = { q: '', sort: 'heat', tags: [tag], limit: searchPageSize }
+  const key = normalize(tag)
+  const stem = key.replace(/系列$/, '')
+  const tagMatches = (s: Show) => valid(s) && (intent.id || (stem.length >= 2 && normalize(s.title).includes(stem)) ||
+    s.tags.some(t => normalize(t) === key))
+  const byTag = async () => {
+    if (intent.season) return []
+    // An exact match can still have sequels released under a different name.
+    if (intent.id && !/系列$/.test(tag) && !indexedFamily(intent.keyword, 2)) return []
+    const fetch = () => metadata('search', tagQuery, {}, (url, init) =>
+      load(url, { ...init, signal: bounded })) as Promise<{ items: Show[] }>
+    try {
+      const page = await (load === publicCatalog ? cache('series:tag:' + tag, fetch) : fetch()) as { items: Show[]; total: number }
+      tagTotal = page.total
+      return page.items.filter(tagMatches)
+    } catch {
+      signal.throwIfAborted()
+      return []
+    }
+  }
+  const [series, tagged] = await Promise.all([
+    seriesFor(title, signal, load, preview),
+    byTag(),
+  ])
+  const second = await preview.next
+  signal.throwIfAborted()
+  const linked = series ? [...series.main.map(e => e.show), ...series.extras] : []
+  // Crossover ads can be classified as TV or OVA by the catalogue.
+  // Keep symbols that belong to the series name itself (e.g. SPY×FAMILY).
+  const crossover = /×|\s+x\s+|(?<![a-z])vs(?![a-z])/i
+  const namedWithCross = crossover.test(intent.keyword) || crossover.test(tag)
+  const eligible = (rows: Show[]) => [...new Map(rows
+    .filter(s => valid(s) && /^(TV|WEB|OVA|OAD|剧场版|电影|SP|特别篇)$/.test(s.kind))
+    .filter(s => !/广告|廣告|\bCollab\b/i.test(s.title) && !s.tags.some(t => /^(广告|廣告|CM|联动|コラボ)$/i.test(t)) &&
+      (namedWithCross || !crossover.test(s.title) || normalize(s.title) === normalize(intent.keyword)))
+    .map(s => [s.id, project(s)])).values()]
+  const entries = eligible([...linked, ...tagged, ...preview.candidates, ...(second ?? [])])
+  // A timed-out prefetch leaves page two for the background reader.
+  const titleOffset = searchPageSize * (second ? 2 : 1)
+  const sources = [
+    { query: { q: intent.keyword, sort: 'match', limit: searchPageSize }, offset: titleOffset, total: preview.total },
+    { query: tagQuery, offset: searchPageSize, total: tagTotal },
+  ].filter(s => s.offset < s.total)
+
+  // Start after the first response. Interleave the title and tag indexes,
+  // keeping overflow from the first lookup and never re-submitting an ID.
+  async function* remaining(signal: AbortSignal) {
+    const seen = new Set(entries.map(s => s.id))
+    const pending = entries.slice(timelineBatchSize)
+    let failed = false
+    while (sources.length || pending.length) {
+      signal.throwIfAborted()
+      if (pending.length >= timelineBatchSize || !sources.length) {
+        yield pending.splice(0, timelineBatchSize)
+        continue
+      }
+      const source = sources.shift()!
+      const args = { ...source.query, offset: source.offset }
+      const fetch = () => metadata('search', args, {}, (url, init) =>
+        load(url, { ...init, signal: AbortSignal.any([signal, AbortSignal.timeout(4500)]) }))
+      try {
+        const page = await (load === publicCatalog ? cache('series:search' + JSON.stringify(args), fetch) : fetch()) as { items: Show[] }
+        signal.throwIfAborted()
+        const matches = source.query === tagQuery ? page.items.filter(tagMatches)
+          : searchHits(page.items.filter(valid), intent, 'match').filter(h => h.matches).map(h => h.show)
+        for (const show of eligible(matches)) {
+          if (seen.has(show.id)) continue
+          seen.add(show.id)
+          pending.push(show)
+        }
+        source.offset += searchPageSize
+        if (page.items.length && source.offset < source.total) sources.push(source)
+      } catch {
+        signal.throwIfAborted()
+        failed = true
+      }
+      // Publish sparse pages too, without waiting to fill a whole batch.
+      yield pending.splice(0, timelineBatchSize)
+    }
+    if (failed) throw Error('incomplete catalogue')
+  }
+  return {
+    series, candidates: entries.slice(0, timelineBatchSize), ordinary: preview.ordinary,
+    more: entries.length > timelineBatchSize || sources.length ? remaining : undefined,
+  }
+}
+
+export function timelineChoices(title: string, lookup: Lookup) {
+  const { candidates } = lookup
+  if (candidates.length < 2) return []
+  const intent = searchIntent(title)
+  const ordinary = searchSeries(searchHits(lookup.ordinary, intent, 'match'), intent)
+  // No extra model work when ordinary search already groups the whole set.
+  const grouped = new Set(ordinary.map(e => e.show.id))
+  if (candidates.every(s => grouped.has(s.id))) return []
+  return candidates
 }

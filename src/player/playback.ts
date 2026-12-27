@@ -22,11 +22,20 @@ export type ScreenVideo = HTMLVideoElement & {
   webkitSupportsPresentationMode?: (mode: string) => boolean
   webkitPresentationMode?: string
   webkitSetPresentationMode?: (mode: string) => void
+  webkitSupportsFullscreen?: boolean
   webkitEnterFullscreen?: () => void
   webkitShowPlaybackTargetPicker?: () => void
 }
 export type VideoRef = RefObject<ScreenVideo | null>
 export const clamp = (n: number, a: number, b: number) => Math.max(a, Math.min(n, b))
+// Invert the quarter turn when the phone stays in portrait fullscreen.
+export function playerPoint(event: { currentTarget: Element; clientX: number; clientY: number }) {
+  const { currentTarget, clientX, clientY } = event
+  const rect = currentTarget.getBoundingClientRect()
+  if (getComputedStyle(currentTarget).getPropertyValue('--player-turned'))
+    return { x: clientY - rect.top, y: rect.right - clientX, width: rect.height, height: rect.width }
+  return { x: clientX - rect.left, y: clientY - rect.top, width: rect.width, height: rect.height }
+}
 export const speedRange = { min: 0.25, max: 4, step: 0.25 }
 export function play(video: HTMLVideoElement) {
   video.play()?.catch((e) => {
@@ -123,6 +132,7 @@ export function usePlayback(video: VideoRef, media: Playback | undefined, next: 
       completed = false,
       started = false,
       last = 0,
+      knownDuration = 0,
       ready = false,
       intent = media.autoplay,
       position = media.start
@@ -154,13 +164,13 @@ export function usePlayback(video: VideoRef, media: Playback | undefined, next: 
       if (!v || !media || !ready || !started || getPrefs().privateMode || !Number.isFinite(v.currentTime))
         return
       const at = Date.now()
-      if (!force && at - last < (cloud ? 1200 : 4500)) return
+      if (!force && at - last < 4500) return
       last = at
       progress({
         show: media.show,
         entry: media.entry,
         seconds: v.currentTime,
-        duration: Number.isFinite(v.duration) ? v.duration : 0,
+        duration: knownDuration,
         complete: completed,
         at,
       })
@@ -181,7 +191,8 @@ export function usePlayback(video: VideoRef, media: Playback | undefined, next: 
       logEvent('播放 · ' + media.via, v.error ? '媒体错误 ' + v.error.code : '加载失败', true)
       wait(false)
       const at = ready && Number.isFinite(v.currentTime) && v.currentTime > 0 ? v.currentTime : position
-      media.failed(reason, at, intent)
+      // play() clears paused synchronously, before its queued play event updates intent.
+      media.failed(reason, at, v.paused ? intent : true)
     }
     function setSize() {
       if (v && v.videoWidth) size(v.videoWidth + ' × ' + v.videoHeight)
@@ -224,7 +235,17 @@ export function usePlayback(video: VideoRef, media: Playback | undefined, next: 
     v.textTracks.addEventListener('addtrack', listText, { signal: ac.signal })
     setRate(v.playbackRate)
     on('ratechange', () => setRate(v.playbackRate))
-    on('durationchange', () => duration(Number.isFinite(v.duration) ? v.duration : 0))
+    // HLS may briefly report Infinity or NaN while replacing a media timeline.
+    // A fresh attempt already reset the duration above.
+    const readDuration = () => {
+      if (Number.isFinite(v.duration) && v.duration > 0 && v.duration !== knownDuration) {
+        knownDuration = v.duration
+        duration(knownDuration)
+      }
+    }
+    on('durationchange', readDuration)
+    on('loadedmetadata', readDuration)
+    on('canplay', readDuration)
     on('canplay', () => wait(false))
     on('loadeddata', () => wait(false))
     on('waiting', () => {

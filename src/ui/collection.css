@@ -1052,14 +1052,36 @@
   white-space: normal;
 }
 .season-links {
+  align-items: stretch;
+  width: 100%;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  scroll-behavior: smooth;
+  overscroll-behavior-x: contain;
+  user-select: none;
+  -webkit-user-select: none;
+  scrollbar-width: none;
+  gap: 0;
+}
+.season-links[data-dragging] {
+  scroll-behavior: auto;
+  scroll-snap-type: none;
+}
+.season-links[data-dragging] button {
+  cursor: grabbing;
+}
+.season-page {
+  display: flex;
+  flex: 0 0 100%;
+  min-width: 0;
   align-items: flex-end;
-  flex-wrap: wrap;
-  gap: 10px 0;
-  width: min(100%, 460px);
+  justify-content: center;
+  scroll-snap-align: start;
+  padding-block: 4px;
 }
 .season-links button {
-  flex: 1 0 20%;
-  max-width: 155px;
+  flex: 1;
+  min-width: 0;
   flex-direction: column;
   font-weight: 740;
   font-size: 1rem;
@@ -1074,17 +1096,22 @@
   place-items: center;
   background: linear-gradient(var(--line), var(--line)) center / 100% 2px no-repeat;
 }
-.season-links button:nth-child(5n + 1) i {
+.season-page:only-child button {
+  max-width: 180px;
+}
+.season-page:not(:first-child) button:first-child i {
+  background-image: linear-gradient(to right, transparent, var(--edge) 45%, var(--line) 50%);
+}
+.season-page:not(:last-child) button:last-child i {
+  background-image: linear-gradient(to left, transparent, var(--edge) 45%, var(--line) 50%);
+}
+.season-page:first-child button:first-child i {
   background-size: 50% 2px;
   background-position: right;
 }
-.season-links button:nth-child(5n) i,
-.season-links button:last-child i {
+.season-page:last-child button:last-child i {
   background-size: 50% 2px;
   background-position: left;
-}
-.season-links button:nth-child(5n + 1):last-child i {
-  background: none;
 }
 .season-links i::after {
   content: '';
@@ -1098,10 +1125,18 @@
 .season-links small {
   font-weight: 520;
 }
-.season-links button:is([aria-pressed=true], :hover, :focus-visible) {
+.season-links button:is([aria-pressed=true], :focus-visible) {
   color: var(--accent-text);
 }
-.season-links button:is([aria-pressed=true], :hover) i::after {
+@media (hover: hover) {
+  .season-links button[aria-pressed=false]:hover {
+    color: var(--ink);
+  }
+  .season-links button[aria-pressed=false]:hover i::after {
+    border-color: var(--accent);
+  }
+}
+.season-links button[aria-pressed=true] i::after {
   background: var(--accent);
   border-color: var(--raised);
   box-shadow: 0 0 0 1.5px var(--accent);
@@ -1113,50 +1148,69 @@
 .series-feature .hero-controls .btn {
   padding-inline: 22px;
 }
-.series-related {
-  margin-block: 26px;
+.series-picker,
+.series-info {
+  min-width: 0;
+  width: 100%;
+  overflow-wrap: anywhere;
 }
-.compact-results {
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
-  gap: 16px;
+.release-type {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  padding: 3px 7px;
+  border-radius: 5px;
+  font: 750 12px/1.25 -apple-system, BlinkMacSystemFont, sans-serif;
+  letter-spacing: .025em;
+  color: var(--ink);
+  background: var(--wash);
+  box-shadow: inset 0 0 0 1px var(--line);
 }
-.compact-results .poster {
+.release-type[data-type=movie] {
+  color: white;
+  background: #93410e;
+  box-shadow: none;
+}
+.release-type[data-type=disc] {
+  color: white;
+  background: #28568c;
+  box-shadow: none;
+}
+.release-type svg {
+  width: 14px;
+  height: 14px;
+  stroke-width: 2.25;
+}
+@media (max-width: 410px) {
+  .season-page:has(button:nth-child(5)) .release-type {
+    padding-inline: 4px;
+  }
+  .season-page:has(button:nth-child(5)) .release-type svg {
+    display: none;
+  }
+}
+.season-links span {
+  max-width: 100%;
+  padding-inline: 3px;
+  font-size: .94em;
+  text-wrap: balance;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.timeline-pages {
   display: flex;
   align-items: center;
-  padding: 12px 14px;
-  background: var(--raised);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-panel);
+  justify-content: center;
+  gap: 10px;
+  margin-top: 8px;
+  color: var(--sub);
+  font-variant-numeric: tabular-nums;
 }
-.compact-results .poster a {
-  flex: 1;
-  display: grid;
-  min-width: 0;
-  grid-template-columns: 82px minmax(0, 1fr);
-  align-items: end;
-  gap: 6px 16px;
-}
-.compact-results .art {
-  grid-row: span 2;
-}
-/* The title is already beside this small thumbnail. */
-.compact-results .no-cover {
-  gap: 0;
-  font-size: 0;
-  padding-bottom: 30%;
-}
-.compact-results .poster h3,
-.compact-results .poster-desc {
-  margin: 0;
-}
-.compact-results .poster-desc {
-  align-self: start;
-}
-.compact-results .icon.bubble {
-  position: relative;
-  flex: none;
-  inset: auto;
-  margin-left: 6px;
+.timeline-pages button:disabled {
+  opacity: .32;
 }
 @media (max-width: 910px) {
   .search-controls {
@@ -1209,13 +1263,11 @@
   .series-info .facts b {
     font-size: 0.875rem;
   }
-  .season-links {
-    justify-content: center;
-  }
-  .season-links:has(:nth-child(5)) button {
+  .season-links:has(button:nth-child(5)) button {
     font-size: clamp(0.78rem, 3.6vw, 0.92rem);
   }
   .season-links button {
+    font-size: .9rem;
     gap: 3px;
   }
   .series-feature .hero-controls {
@@ -1229,18 +1281,7 @@
     font-size: 0.9rem;
     white-space: nowrap;
   }
-  .series-related {
-    margin-top: 20px;
-  }
-  .compact-results {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 12px;
-  }
-  .compact-results .poster {
-    padding: 9px;
-  }
-  .compact-results .poster a {
-    grid-template-columns: 63px minmax(0, 1fr);
-    column-gap: 11px;
+  .season-deck:has(> :nth-child(2):last-child) {
+    width: min(82%, 300px);
   }
 }

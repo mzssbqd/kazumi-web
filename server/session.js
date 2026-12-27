@@ -1,4 +1,6 @@
 // Loaded only by the private server build. The shared Sites and LAN clients have no account UI.
+import { account as sync, bindProfile } from '../src/data/account.ts'
+
 const logout = document.createElement('button')
 logout.textContent = '退出登录'
 logout.className = 'btn'
@@ -11,6 +13,7 @@ document.body.append(account)
 const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('kazumi-session') : null
 function leave() {
   document.documentElement.hidden = true
+  sync?.stop()
   location.replace('/login')
 }
 if (channel) channel.onmessage = leave
@@ -32,36 +35,36 @@ logout.onclick = async () => {
   }
 }
 
-// A restored tab must revalidate before showing private content.
+// Only the latest foreground check may make the page visible. A hidden attribute
+// signals logout or account replacement and must never be undone here.
+const root = document.documentElement
+let validation = 0
+function hide() {
+  validation++
+  root.style.visibility = 'hidden'
+}
 async function check() {
-  if (document.visibilityState === 'hidden') {
-    document.documentElement.style.visibility = 'hidden'
-    return
-  }
+  if (document.visibilityState === 'hidden') return hide()
+  if (root.hidden) return
+  const current = ++validation
   try {
     const response = await fetch('/api/profile', {
       method: 'POST', cache: 'no-store', redirect: 'error',
       headers: { 'Content-Type': 'application/json', 'X-Kazumi': 'web' },
       body: JSON.stringify({ op: 'identity' }),
     })
+    if (current !== validation || root.hidden) return
     if (response.status === 401) return leave()
     if (!response.ok) return location.reload()
-    const previous = document.documentElement.dataset.profile
-    if (previous && (await response.json()).scope !== previous) {
-      document.documentElement.hidden = true
-      return location.reload()
-    }
-    if (document.visibilityState === 'visible') {
-      document.documentElement.hidden = false
-      document.documentElement.style.visibility = ''
-    }
+    const { scope } = await response.json()
+    if (current === validation && bindProfile(scope) && document.visibilityState === 'visible')
+      root.style.visibility = ''
   } catch {
-    if (document.documentElement.hidden || document.documentElement.style.visibility) location.reload()
+    if (current === validation && !root.hidden && root.style.visibility) location.reload()
   }
 }
-addEventListener('pagehide', () => {
-  document.documentElement.hidden = true
-})
+if (document.visibilityState === 'hidden') hide()
+addEventListener('pagehide', hide)
 addEventListener('pageshow', (e) => {
   if (e.persisted) check()
 })

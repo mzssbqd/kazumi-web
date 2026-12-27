@@ -13,18 +13,27 @@ export function useMenuPosition(open: boolean, close: () => void, quick: boolean
     const initialX = window.scrollX
     const initialY = window.scrollY
     function position() {
-      const rect = button.getBoundingClientRect()
+      // A rotated player or modal is the fixed menu's containing block.
+      const frame = getComputedStyle(list).getPropertyValue('--player-turned') ? list.parentElement : null
+      const bounds = frame?.getBoundingClientRect()
+      const measure = (element: Element) => {
+        const r = element.getBoundingClientRect()
+        if (!bounds || !frame) return r
+        return new DOMRect(r.top - bounds.top - frame.clientLeft, bounds.right - r.right - frame.clientTop, r.height, r.width)
+      }
+      const rect = measure(button)
       const above = rect.top - 16
-      const below = innerHeight - rect.bottom - 16
+      const below = (frame?.clientHeight ?? innerHeight) - rect.bottom - 16
       const height = Math.min(320, list.scrollHeight + 2)
       const up = quick ? above >= height || above > below : below < height && above > below
       // Leave the timeline visible when a playback menu fits above it.
-      const trackTop = quick ? button.closest('.control-bar')?.querySelector('.scrubber')?.getBoundingClientRect().top : undefined
+      const track = quick && button.closest('.control-bar')?.querySelector('.scrubber')
+      const trackTop = track ? measure(track).top : undefined
       const anchor = trackTop != null && trackTop >= height + 16 ? trackTop : rect.top
       list.style.maxHeight = Math.min(320, up ? above : below) + 'px'
       const left = quick ? rect.left + (rect.width - list.offsetWidth) / 2 : rect.right - list.offsetWidth
-      list.style.left = Math.max(8, Math.min(left, innerWidth - list.offsetWidth - 8)) + 'px'
-      list.style.top = (up ? anchor - list.offsetHeight - 8 : rect.bottom + 8) + 'px'
+      list.style.left = Math.max(8, Math.min(left, (frame?.clientWidth ?? innerWidth) - list.offsetWidth - 8)) + 'px'
+      list.style.top = (frame?.scrollTop ?? 0) + (up ? anchor - list.offsetHeight - 8 : rect.bottom + 8) + 'px'
     }
     function dismiss(event: Event) {
       // Scrolling the trigger into view can queue a document event until after the menu opens.
@@ -48,7 +57,7 @@ export function useMenuPosition(open: boolean, close: () => void, quick: boolean
   }, [open, quick, onOpenChange, close])
 
   // Keep the menu above clipping containers and inside the active modal or fullscreen layer.
-  const host = trigger.current?.closest('dialog') ?? document.fullscreenElement ?? document.body
+  const host = trigger.current?.closest('dialog, .stage.theater') ?? document.fullscreenElement ?? document.body
   return { trigger, menu, host }
 }
 

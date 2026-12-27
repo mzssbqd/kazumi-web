@@ -52,6 +52,23 @@ export const profileRequest: Transport = async (body) => {
   return result
 }
 
+// A progress update replaces one row and shares the rest with the last synced snapshot.
+// Equal timestamps from two devices still need a content comparison (the server wins ties).
+function sameRows(a: Record<string, { at: number }>, b: Record<string, { at: number }>) {
+  if (a === b) return true
+  const keys = Object.keys(a)
+  if (keys.length !== Object.keys(b).length) return false
+  for (const key of keys) {
+    const left = a[key], right = b[key]
+    if (left !== right && (left.at !== right?.at || JSON.stringify(left) !== JSON.stringify(right))) return false
+  }
+  return true
+}
+function sameLibrary(a: Snapshot, b: Snapshot) {
+  return a.cleared === b.cleared && a.shield?.at === b.shield?.at && a.shield?.text === b.shield?.text &&
+    sameRows(a.items, b.items) && sameRows(a.history, b.history)
+}
+
 // One serialized queue per tab. A newer local change during a request stays pending.
 // The server is authoritative on equal timestamps and after a deliberate restore.
 export class AccountSync {
@@ -102,13 +119,13 @@ export class AccountSync {
     clearTimeout(this.timer)
   }
   private accept(result: Reply) {
+    if (this.stopped) return false
     if (result.scope !== this.remote.scope) throw new ProfileError(403, '账号已切换')
     if (result.generation !== this.remote.generation) {
       this.stop()
       this.reset('restore')
-      return
-    }
-    if (!result.unchanged) this.remote = result
+    } else if (!result.unchanged) this.remote = result
+    return true
   }
   private async exchange(check: boolean) {
     if (check) {
@@ -120,20 +137,24 @@ export class AccountSync {
       const { scope, revision, data } = this.remote
       const local = this.current()
       const combined = merge(data, local)
-      const merged = JSON.stringify(combined)
-      if (JSON.stringify(local) !== merged && !this.apply(combined))
+      if (!sameLibrary(local, combined) && !this.apply(combined))
         throw new ProfileError(507, '本地空间不足，已暂停同步')
-      if (JSON.stringify(data) === merged) {
-        this.synced = this.current()
-        this.remote.data = this.synced
-        return
+      if (!sameLibrary(data, combined)) {
+        const submitted = this.current()
+        try {
+          this.accept(await this.send({ op: 'write', scope, revision, data: combined }))
+        } catch (e) {
+          if (this.stopped || !(e instanceof ProfileError) || e.status !== 409) throw e
+          this.accept(await this.send({ op: 'read', scope }))
+          continue
+        }
+        // A successful write stores this exact snapshot at revision + 1. An edit made
+        // in flight must instead be reconciled with the response before marking it synced.
+        if (this.stopped || this.remote.revision !== revision + 1 || this.current() !== submitted) continue
       }
-      try {
-        this.accept(await this.send({ op: 'write', scope, revision, data: combined }))
-      } catch (e) {
-        if (!(e instanceof ProfileError) || e.status !== 409) throw e
-        this.accept(await this.send({ op: 'read', scope }))
-      }
+      this.synced = this.current()
+      this.remote.data = this.synced
+      return
     }
     if (!this.stopped) throw new ProfileError(409, '资料正在变更，稍后重试')
   }
@@ -151,19 +172,22 @@ export class AccountSync {
           const { scope, revision } = this.remote
           if (op === 'restore' && revision !== revisionAtConfirmation)
             throw new ProfileError(409, '资料已更新，请重新确认恢复')
+          let result: Reply
           if (typeof op === 'object') {
             const current = this.personal()
             if (current.nickname !== op.original.nickname || current.bio !== op.original.bio ||
                 current.avatar !== op.original.avatar)
               throw new ProfileError(409, '个人资料已更新，请重新编辑')
-            this.accept(await this.send({ op: 'edit', scope, revision, personal: op.personal }))
-          } else this.accept(await this.send({ op, scope, revision, backup }))
+            result = await this.send({ op: 'edit', scope, revision, personal: op.personal })
+          } else result = await this.send({ op, scope, revision, backup })
+          if (!this.accept(result)) return false
         }
         this.failures = 0
         if (!silent || this.status.backups !== this.remote.backups || this.status.busy)
           this.report(op === 'backup' ? '已创建服务器备份' : '已同步至服务器')
         return true
       } catch (e) {
+        if (this.stopped) return false
         if (e instanceof ProfileError && [401, 403].includes(e.status)) {
           this.stop()
           this.reset('session')
@@ -186,6 +210,22 @@ export class AccountSync {
 
 export let firstProfile: Profile | undefined
 export let account: AccountSync | undefined
+
+// The first profile read and a tab revalidation can finish in either order.
+// Never mount another account in a document already bound to a different one.
+export function bindProfile(scope: string) {
+  const root = document.documentElement
+  if (root.hidden) return false
+  if (root.dataset.profile && root.dataset.profile !== scope) {
+    root.hidden = true
+    account?.stop()
+    location.reload()
+    return false
+  }
+  root.dataset.profile = scope
+  return true
+}
+
 export async function identify() {
   const reply = await profileRequest({ op: 'read' })
   if (reply.unchanged) throw Error('缺少服务器资料')

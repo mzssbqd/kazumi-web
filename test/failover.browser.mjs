@@ -1,44 +1,10 @@
 // Run with npm run test:failover. Set CHROME_CHANNEL=chrome to use an installed Chrome.
 import { strict as assert } from 'node:assert'
-import { execFileSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { chromium } from 'playwright'
+import { app, source, show, rule, clip, serveMp4 } from './player-fixture.mjs'
 
 const dist = join(import.meta.dirname, '../.local/failover')
-const app = 'https://app.example.org'
-const source = 'https://video.example.org'
-const show = { id: 9999999, title: '模拟作品', original: '', date: '', cover: '', tags: [], kind: 'TV', eps: 2 }
-const rule = {
-  name: '测试源',
-  baseURL: source + '/',
-  searchURL: source + '/search?q=@keyword',
-  searchList: '//li',
-  searchName: '//span',
-  searchResult: '//a',
-  chapterRoads: '//ul',
-  chapterResult: '//a',
-}
-function clip() {
-  const tmp = mkdtempSync(join(tmpdir(), 'kazumi-failover-'))
-  const file = join(tmp, 'clip.mp4')
-  try {
-    execFileSync('ffmpeg', [
-      '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=160x90:r=8:d=60',
-      '-vcodec', 'libx264', '-preset', 'ultrafast', '-g', '8', '-movflags', '+faststart', file,
-    ])
-    execFileSync('ffmpeg', [
-      '-loglevel', 'error', '-i', file, '-c', 'copy', '-f', 'hls', '-hls_time', '4', '-hls_list_size', '0',
-      join(tmp, 'resume.m3u8'),
-    ])
-    const playlist = readFileSync(join(tmp, 'resume.m3u8'), 'utf8')
-    const fragments = new Map(playlist.match(/^resume\d+\.ts$/gm).map(name => [name, readFileSync(join(tmp, name))]))
-    return { sample: readFileSync(file), playlist, fragments }
-  } finally {
-    rmSync(tmp, { recursive: true })
-  }
-}
 const { sample, playlist, fragments } = clip()
 const browser = await chromium.launch({ headless: true, channel: process.env.CHROME_CHANNEL })
 
@@ -50,7 +16,7 @@ async function scenario(name, roads, check, prefs = {}) {
   })
   const page = await ctx.newPage()
   const attempts = [], errors = [], danmaku = []
-  let detailCount = 0
+  let detailCount = 0, caps = 0, comments = 0
   const pending = Promise.withResolvers()
   const release = Promise.withResolvers()
   const chapters = roads.map((road) =>
@@ -92,6 +58,11 @@ async function scenario(name, roads, check, prefs = {}) {
         json: { scope: 'a'.repeat(64), revision: 0, generation: 0,
           data: { schema: 1, history: {}, items: {}, cleared: 0 }, backups: [] },
       })
+      if (path === 'api/capabilities' && ++caps <= prefs.failCapabilities) {
+        await route.abort()
+        if (caps === 2) pending.resolve()
+        return
+      }
       if (path === 'api/capabilities') return route.fulfill({ json: {
         danmaku: prefs.danmakuFixture !== false,
         danmakuProviders: prefs.multiFixture ? ['Bilibili', 'Gamer', 'Animeko'] :
@@ -100,6 +71,21 @@ async function scenario(name, roads, check, prefs = {}) {
       if (path === 'api/danmaku') {
         const q = req.postDataJSON()
         danmaku.push(q)
+        if (q.episode && prefs.partialFixture) return route.fulfill({
+          json: { comments: [{ m: '已到达的分段', p: '1,1,16777215,iqiyi' }], warning: '仅加载了 1/2 个分片' },
+        })
+        if (prefs.manualFixture && q.q) return route.fulfill({ json: { animes: [{ animeId: 77, animeTitle: '手选版本' }] } })
+        if (prefs.manualFixture && q.series === 77) return route.fulfill({ json: { bangumi: { episodes: [
+          { episodeId: 38877, episodeTitle: '手选第一集' },
+        ] } } })
+        if (q.episode && ++comments <= prefs.failComments) {
+          await route.fulfill({ status: prefs.failStatus ?? 502, json: { error: '模拟弹幕故障' } })
+          pending.resolve()
+          return
+        }
+        if (q.episode && prefs.cutReply && comments === 1)
+          return route.fulfill({ contentType: 'application/json', body: '{"comments":[' })
+        if (q.episode && prefs.emptyRetry && comments > 1) return route.fulfill({ json: { comments: [] } })
         if (prefs.seasonFixture) {
           if (q.bgm === show.id) return route.fulfill({ json: { bangumi: {
             source: q.source, total: 13, episodes: Array.from({ length: 13 }, (_, i) =>
@@ -216,20 +202,7 @@ async function scenario(name, roads, check, prefs = {}) {
       })
     if (file === 'deny.mp4' && req.headers().origin === app) return route.fulfill({ status: 403 })
     if (file === 'bad.mp4') return route.fulfill({ status: 404 })
-    // A seekable MP4 needs byte ranges even when the sample fits in one response.
-    const range = req.headers().range?.match(/^bytes=(\d+)-(\d*)$/)
-    const start = Number(range?.[1] ?? 0)
-    const end = Math.min(Number(range?.[2] || sample.length - 1), sample.length - 1)
-    return route.fulfill({
-      status: range ? 206 : 200,
-      headers: {
-        ...(file === 'allow.mp4' && cors),
-        'Accept-Ranges': 'bytes',
-        ...(range && { 'Content-Range': 'bytes ' + start + '-' + end + '/' + sample.length }),
-      },
-      contentType: 'video/mp4',
-      body: sample.subarray(start, end + 1),
-    })
+    return serveMp4(route, sample, file === 'allow.mp4' ? cors : {})
   })
   const playing = (file) => page.waitForFunction((path) => {
     const v = document.querySelector('video')
@@ -261,7 +234,7 @@ async function scenario(name, roads, check, prefs = {}) {
       pending.promise,
       new Promise((_, reject) => setTimeout(() => reject(Error('未收到预期请求')), 5000).unref()),
     ])
-    await check({ page, attempts, playing, waitForHold, release: release.resolve, danmaku })
+    await check({ page, attempts, playing, waitForHold, release: release.resolve, danmaku, probes: () => caps })
     assert.deepEqual(errors, [])
     console.log('✓ ' + name)
   } catch (e) {
@@ -488,6 +461,296 @@ try {
       await playing('deny.mp4')
     })
 
+  async function delayParsedReply(page, endpoint) {
+    // Hold the parsed result after the browser has already consumed the body.
+    await page.evaluate(endpoint => {
+      const parse = Response.prototype.json
+      Response.prototype.json = async function () {
+        const reply = await parse.call(this)
+        if (window.releaseReply || !this.url.endsWith('/api/' + endpoint)) return reply
+        if (endpoint === 'document' && !reply.url?.endsWith('/backup')) return reply
+        if (endpoint === 'danmaku' && !reply.comments) return reply
+        if (endpoint === 'danmaku') reply.comments = [{ m: '旧集的迟到弹幕', p: '20,1,16777215,Bilibili' }]
+        if (endpoint === 'capabilities') reply.danmaku = false
+        await new Promise(resolve => { window.releaseReply = resolve })
+        return reply
+      }
+    }, endpoint)
+  }
+  const failPlaying = page => page.locator('.stage video').first().evaluate(v => v.dispatchEvent(new Event('error')))
+  await scenario('跨源查找已读完的旧分集列表迟到时，保留新集的播放地址与弹幕',
+    [['one.mp4', 'two.mp4']], async ({ page, attempts, playing }) => {
+      await playing('one.mp4')
+      await delayParsedReply(page, 'document')
+      await failPlaying(page)
+      await page.waitForFunction(() => !!window.releaseReply)
+      await page.locator('.chapter-list').getByText('第2集').click()
+      await playing('two.mp4')
+      const label = page.locator('.dan-options')
+      await label.filter({ hasText: '弹幕 2' }).waitFor()
+      await page.locator('.stage video').first().evaluate(v => v.pause())
+      await page.evaluate(() => window.releaseReply())
+      await page.clock.fastForward(30000)
+      assert(await page.locator('.stage video').first().evaluate(v => v.currentSrc.endsWith('/two.mp4')))
+      assert.equal(await page.locator('.chapter-list [aria-pressed=true]').innerText(), '第2集')
+      assert.equal(await label.innerText(), '弹幕 2')
+      assert.equal(await page.locator('.stage-error, .stage-busy').count(), 0)
+      assert(!attempts.includes('first.mp4'))
+    }, { externalFixture: true })
+
+  for (const manual of [false, true]) {
+    await scenario((manual ? '手选弹幕' : '恢复联网补取弹幕') + '迟到时不覆盖切集和换线后的弹幕及高能条',
+      [['one.mp4', 'two.mp4'], ['other-one.mp4', 'other-two.mp4'], ['last-one.mp4', 'last-two.mp4']],
+      async ({ page, playing, danmaku }) => {
+        await playing('one.mp4')
+        const label = page.locator('.dan-options')
+        await label.filter({ hasText: manual ? '弹幕 1' : '待重试' }).waitFor()
+        await delayParsedReply(page, 'danmaku')
+        if (manual) {
+          await label.click()
+          const dialog = page.getByRole('dialog')
+          await dialog.getByLabel('匹配弹幕').press('Enter')
+          await dialog.getByText('手选版本').click()
+          await dialog.getByText('手选第一集').click()
+          await page.keyboard.press('Escape')
+        } else await page.evaluate(() => window.dispatchEvent(new Event('online')))
+        await page.waitForFunction(() => !!window.releaseReply)
+        await page.locator('.chapter-list').getByText('第2集').click()
+        await playing('two.mp4')
+        await label.filter({ hasText: '弹幕 2' }).waitFor()
+        const curve = page.locator('.dan-curve path')
+        const shape = await curve.getAttribute('d')
+        const before = danmaku.length
+        await failPlaying(page)
+        await playing('other-two.mp4')
+        await label.filter({ hasText: '弹幕 2' }).waitFor()
+        await page.evaluate(() => {
+          window.releaseReply()
+          window.dispatchEvent(new Event('online'))
+        })
+        await page.clock.fastForward(2400)
+        assert.equal(await label.innerText(), '弹幕 2')
+        assert.equal(await curve.getAttribute('d'), shape)
+        // A late reply must not evict the new episode from the next failover's cache either.
+        await failPlaying(page)
+        await playing('last-two.mp4')
+        await label.filter({ hasText: '弹幕 2' }).waitFor()
+        assert.equal(await curve.getAttribute('d'), shape)
+        assert.equal(danmaku.length, before)
+        assert.equal(await page.locator('.chapter-list [aria-pressed=true]').innerText(), '第2集')
+      }, { manualFixture: manual, failComments: manual ? 0 : 2, controls: 10 })
+  }
+
+  await scenario('切集后原弹幕重试定时器不能在恢复联网时再发请求',
+    [['one.mp4', 'two.mp4']], async ({ page, waitForHold, playing, danmaku }) => {
+      await waitForHold()
+      assert.deepEqual(danmaku.filter(q => q.episode).map(q => q.episode), [17003])
+      await page.locator('.chapter-list').getByText('第2集').click()
+      await playing('two.mp4')
+      await page.locator('.dan-options').filter({ hasText: '弹幕 2' }).waitFor()
+      await page.locator('.stage video').first().evaluate(v => v.pause())
+      await page.evaluate(() => window.dispatchEvent(new Event('online')))
+      await page.clock.fastForward(30000)
+      assert.deepEqual(danmaku.filter(q => q.episode).map(q => q.episode), [17003, 38877])
+    }, { failComments: 1 })
+
+  await scenario('弹幕源探测连续失败后，同集换线不反复请求，切到新集可重新探测',
+    [['one.mp4', 'two.mp4'], ['other-one.mp4', 'other-two.mp4']],
+    async ({ page, playing, waitForHold, probes, danmaku }) => {
+      await playing('one.mp4')
+      const label = page.locator('.dan-options')
+      await label.filter({ hasText: '待重试' }).waitFor()
+      await page.clock.fastForward(1500)
+      await waitForHold()
+      await failPlaying(page)
+      await playing('other-one.mp4')
+      await label.filter({ hasText: '待重试' }).waitFor()
+      await page.clock.fastForward(3000)
+      assert.equal(probes(), 2)
+      assert.equal(danmaku.length, 0)
+      await page.locator('.chapter-list').getByText('第2集').click()
+      await page.locator('.dan-options').filter({ hasText: '弹幕 2' }).waitFor()
+      assert.equal(probes(), 3)
+      assert.deepEqual(danmaku.map(q => q.episode ?? q.bgm), [show.id, 38877])
+      await page.locator('.dan-curve path').waitFor()
+    }, { failCapabilities: 2, controls: 10 })
+
+  await scenario('切集途中旧探测超时，恢复后的新集不受迟到的停用响应影响',
+    [['one.mp4', 'two.mp4']], async ({ page, playing, probes, danmaku }) => {
+      await delayParsedReply(page, 'capabilities')
+      await playing('one.mp4')
+      const label = page.locator('.dan-options')
+      await label.filter({ hasText: '待重试' }).waitFor()
+      await page.clock.fastForward(1500)
+      await page.waitForFunction(() => !!window.releaseReply)
+      await page.locator('.chapter-list').getByText('第2集').click()
+      await playing('two.mp4')
+      await page.locator('.stage video').first().evaluate(v => v.pause())
+      await page.clock.fastForward(5100)
+      await label.filter({ hasText: '待重试' }).waitFor()
+      await page.clock.fastForward(1500)
+      await label.filter({ hasText: '弹幕 2' }).waitFor()
+      const curve = page.locator('.dan-curve path')
+      const shape = await curve.getAttribute('d')
+      await page.evaluate(() => window.releaseReply())
+      await page.clock.fastForward(30000)
+      assert.equal(await label.innerText(), '弹幕 2')
+      assert.equal(await curve.getAttribute('d'), shape)
+      assert.equal(probes(), 3)
+      assert.deepEqual(danmaku.map(q => q.episode ?? q.bgm), [show.id, 38877])
+    }, { failCapabilities: 1, controls: 10 })
+
+  await scenario('弹幕源探测断线和分集请求临时故障后恢复高能条', ['ok.mp4'],
+    async ({ page, playing, danmaku }) => {
+      await playing('ok.mp4')
+      await page.locator('.dan-curve path').waitFor()
+      assert.deepEqual(danmaku.map(q => q.episode ?? q.bgm), [show.id, 17003, 17003])
+      assert.equal(await page.locator('.dan-options').innerText(), '弹幕 1')
+    }, { failCapabilities: 1, failComments: 1, controls: 10 })
+
+  await scenario('失败重试有上限，恢复联网时补取失败来源', ['ok.mp4'],
+    async ({ page, playing, danmaku }) => {
+      await playing('ok.mp4')
+      await page.locator('.dan-options').click()
+      const dialog = page.getByRole('dialog', { name: '弹幕' })
+      await dialog.getByText(/模拟弹幕故障/).waitFor()
+      assert.equal(await page.locator('.dan-options').innerText(), '弹幕 · 待重试')
+      await page.clock.fastForward(30000)
+      assert.equal(danmaku.length, 3)
+      await page.evaluate(() => window.dispatchEvent(new Event('online')))
+      await page.locator('.dan-curve path').waitFor()
+      assert.equal(danmaku.length, 4)
+    }, { failComments: 2 })
+
+  await scenario('无对应分集不循环请求，支持手动重新匹配', ['ok.mp4'],
+    async ({ page, playing, danmaku }) => {
+      await playing('ok.mp4')
+      await page.locator('.dan-options').click()
+      const dialog = page.getByRole('dialog', { name: '弹幕' })
+      await dialog.getByText(/模拟弹幕故障/).waitFor()
+      assert.equal(await page.locator('.dan-options').innerText(), '弹幕 · 未匹配')
+      await page.clock.fastForward(10000)
+      assert.equal(danmaku.length, 2)
+      await dialog.getByRole('button', { name: '重新匹配本集' }).click()
+      await page.locator('.dan-curve path').waitFor()
+      assert.equal(danmaku.length, 4)
+    }, { failComments: 1, failStatus: 404 })
+
+  await scenario('传输中断留下不完整的弹幕响应时重取本集', ['ok.mp4'],
+    async ({ page, playing, danmaku }) => {
+      await playing('ok.mp4')
+      await page.getByText('弹幕 1', { exact: true }).first().waitFor()
+      assert.deepEqual(danmaku.map(q => q.episode ?? q.bgm), [show.id, 17003, 17003])
+      assert.equal(await page.locator('.dan-curve path').count(), 1)
+    }, { cutReply: true, controls: 10 })
+
+  await scenario('长时间播放后换线，以及空结果后再次换线，均复用本集弹幕', ['first.mp4', 'next.mp4', 'third.mp4'],
+    async ({ page, playing, danmaku }) => {
+      await playing('first.mp4')
+      const curve = page.locator('.dan-curve path')
+      const shape = await curve.getAttribute('d')
+      await page.waitForFunction(() => document.querySelector('video').currentTime > 1)
+      await page.clock.setSystemTime(Date.now() + 20 * 60_000)
+      await page.locator('.stage video').first().evaluate(v => v.dispatchEvent(new Event('error')))
+      await playing('next.mp4')
+      assert.equal(await curve.getAttribute('d'), shape)
+      assert.equal(danmaku.length, 2)
+      await page.locator('.dan-options').click()
+      await page.getByRole('button', { name: '重新匹配本集' }).click()
+      await page.getByRole('dialog').getByText(/保留原有内容/).waitFor()
+      assert.equal(await curve.getAttribute('d'), shape)
+      await page.keyboard.press('Escape')
+      await playing('next.mp4')
+      await page.locator('.stage video').first().evaluate(v => v.dispatchEvent(new Event('error')))
+      await playing('third.mp4')
+      assert.equal(danmaku.length, 4)
+      assert.equal(await curve.getAttribute('d'), shape)
+    }, { emptyRetry: true })
+
+  await scenario('自动换线保留手选弹幕和外挂字幕，切到下一集时清除',
+    [['first.mp4', 'ep2.mp4'], ['next.mp4', 'ep2b.mp4']], async ({ page, playing, danmaku }) => {
+      await playing('first.mp4')
+      const dialog = page.getByRole('dialog')
+      await page.getByRole('button', { name: '字幕', exact: true }).click()
+      await page.getByLabel('导入字幕').setInputFiles({
+        name: 'caption.srt', mimeType: 'text/plain',
+        buffer: Buffer.from('1\n00:00:00,000 --> 00:00:58,000\n我的字幕\n'),
+      })
+      await dialog.getByText('1 条', { exact: true }).waitFor()
+      await page.keyboard.press('Escape')
+      await page.locator('.caption').filter({ hasText: '我的字幕' }).waitFor()
+      await page.locator('.dan-options').click()
+      await dialog.getByLabel('匹配弹幕').press('Enter')
+      await dialog.getByText('手选版本').click()
+      await dialog.getByText('手选第一集').click()
+      await dialog.getByText(/手选第一集.*2 条/).waitFor()
+      await page.keyboard.press('Escape')
+      await playing('first.mp4')
+      const curve = page.locator('.dan-curve path')
+      const shape = await curve.getAttribute('d')
+      await page.locator('.stage video').first().evaluate(v => v.dispatchEvent(new Event('error')))
+      await playing('next.mp4')
+      assert.equal(await page.locator('.dan-options').innerText(), '弹幕 2')
+      assert.equal(await curve.getAttribute('d'), shape)
+      assert.equal(await page.locator('.caption').textContent(), '我的字幕')
+      assert.equal(danmaku.length, 3)
+      await page.locator('.chapter-list').getByText('第2集').click()
+      await playing('ep2b.mp4')
+      assert.equal(await page.locator('.dan-options').innerText(), '弹幕')
+      assert.equal(await curve.count(), 0)
+      assert.equal(await page.locator('.caption').textContent(), '')
+    }, { manualFixture: true, danmakuAuto: false, controls: 10 })
+
+  await scenario('只有部分分片可用的弹幕也能随本集换线',
+    ['first.mp4', 'next.mp4'], async ({ page, playing, danmaku }) => {
+      await playing('first.mp4')
+      const curve = page.locator('.dan-curve path')
+      const shape = await curve.getAttribute('d')
+      await page.locator('.stage video').first().evaluate(v => v.dispatchEvent(new Event('error')))
+      await playing('next.mp4')
+      assert.equal(danmaku.length, 2)
+      assert.equal(await curve.getAttribute('d'), shape)
+      await page.locator('.dan-options').click()
+      await page.getByRole('dialog').getByText(/仅加载了 1\/2 个分片/).waitFor()
+    }, { partialFixture: true, controls: 10 })
+
+  await scenario('时长短暂失效、从后台及系统全屏返回、画布恢复后继续显示弹幕', ['ok.mp4'],
+    async ({ page, playing }) => {
+      await playing('ok.mp4')
+      await page.locator('.dan-curve path').waitFor()
+      const v = page.locator('.stage video').first()
+      await v.evaluate(video => { video.pause(); video.currentTime = 2 })
+      await page.waitForFunction(() => !document.querySelector('video').seeking)
+      await v.evaluate(video => {
+        Object.defineProperty(video, 'duration', { value: Infinity, configurable: true })
+        video.dispatchEvent(new Event('durationchange'))
+      })
+      await page.keyboard.press('ArrowDown')
+      assert.equal(await page.locator('.dan-curve path').count(), 1)
+      assert.equal(await page.evaluate(() => {
+        window.dispatchEvent(new Event('pagehide'))
+        const library = JSON.parse(localStorage.getItem('kazumi:library:' + 'a'.repeat(64) + ':0'))
+        return Object.values(library.history)[0].duration
+      }), 60)
+      const painted = () => page.locator('canvas.barrage').evaluate(c => {
+        const ctx = c.getContext('2d')
+        return ctx.getImageData(0, 0, c.width, c.height).data.some(n => n > 0)
+      })
+      assert(await painted())
+      for (const event of ['visibilitychange', 'webkitendfullscreen', 'contextrestored', 'pageshow', 'timeupdate']) {
+        await page.evaluate(name => {
+          const c = document.querySelector('canvas.barrage')
+          c.getContext('2d').clearRect(0, 0, c.width, c.height)
+          const video = document.querySelector('video')
+          if (name === 'timeupdate') video.dispatchEvent(new Event('seeking'))
+          const target = name === 'contextrestored' ? c : name === 'pageshow' ? window :
+            name === 'visibilitychange' ? document : video
+          target.dispatchEvent(new Event(name))
+        }, event)
+        assert(await painted(), event)
+      }
+    })
+
   await scenario('隐藏画面弹幕时仍为电影加载高能条，慢速 HLS 能返回预览',
     [[{ path: 'resume.m3u8', label: '1080P' }]], async ({ page, waitForHold, release, danmaku }) => {
       await page.waitForFunction(() => document.querySelector('video')?.currentTime > 0.1)
@@ -701,7 +964,7 @@ try {
       release()
       await page.locator('.chapter-list').getByText('第13集 预告', { exact: true }).click()
       await playing('tail.mp4')
-      await page.getByRole('button', { name: '弹幕', exact: true }).click()
+      await page.getByRole('button', { name: '弹幕 · 未匹配', exact: true }).click()
       await page.getByText(/特典、预告或合并集/).waitFor()
       assert.deepEqual(danmaku.filter(q => q.bgm).map(q => q.number), [1, 12])
       assert.deepEqual(danmaku.filter(q => q.episode).map(q => q.episode), [1700, 1711])
@@ -751,7 +1014,7 @@ try {
   await scenario('服务器：在线源不可用时明确提示，保留播放',
     ['ok.mp4'], async ({ page, playing }) => {
       await playing('ok.mp4')
-      await page.getByRole('button', { name: '弹幕', exact: true }).click()
+      await page.getByRole('button', { name: '弹幕 · 未启用', exact: true }).click()
       await page.getByText('服务器尚未启用在线弹幕源。').waitFor()
       assert.equal(await page.getByLabel('导入弹幕').count(), 0)
     }, { danmakuFixture: false })

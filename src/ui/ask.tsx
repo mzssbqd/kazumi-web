@@ -119,21 +119,62 @@ function ResponseBubble({ answer, select }: { answer: Answer; select: (title: st
   </div>
 }
 
-export default function Ask({ term }: { term?: string }) {
+type TimelineEvent = { answer: Answer } | { shows: Show[] } | { done: true } | { partial: true }
+
+// The server sends one JSON data line per event. A packet may contain
+// multiple events or split a UTF-8 character across reads.
+async function readTimeline(body: ReadableStream<Uint8Array>, receive: (event: TimelineEvent) => void) {
+  const reader = body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  let complete = false
+  try {
+    while (true) {
+      const { value, done } = await reader.read()
+      if (done) {
+        if (!complete) throw Error('时间轴连接中断')
+        return
+      }
+      buffer += decoder.decode(value, { stream: true })
+      let end
+      while ((end = buffer.indexOf('\n')) !== -1) {
+        const line = buffer.slice(0, end)
+        buffer = buffer.slice(end + 1)
+        if (!line.startsWith('data: ')) continue
+        const event: TimelineEvent = JSON.parse(line.slice(6))
+        receive(event)
+        if ('done' in event || 'partial' in event) complete = true
+      }
+    }
+  } finally {
+    reader.releaseLock()
+  }
+}
+
+export default function Ask({ term, onTimeline }: { term?: string; onTimeline?: (shows: Show[]) => void }) {
   const mode = useContext(SearchMode)
   const key = useData<{ configured: boolean }>('ask', { op: 'status' }, true, 6000)
   const ready = key.data?.configured
   const [turns, save] = useView<Exchange[]>('ask-turns', [])
+  const initial = turns[0]
+  useEffect(() => {
+    if (ready && initial?.question === term && initial?.answer.timeline) onTimeline?.(initial.answer.timeline)
+  }, [ready, term, initial, onTimeline])
   const [text, edit] = useView('ask-text', '')
   const [folded, fold] = useView('ask-folded', false)
   const [error, fail] = useState('')
   const [pending, wait] = useState('')
   const current = useRef<AbortController | null>(null)
+  const background = useRef<AbortController | null>(null)
+  const [progress, setProgress] = useState('')
   const field = useRef<HTMLInputElement>(null)
   const log = useRef<HTMLDivElement>(null)
   const last = turns.at(-1)?.answer
   const subject = last?.items.length === 1 && last.items[0].show
-  useEffect(() => () => current.current?.abort(), [])
+  useEffect(() => () => {
+    current.current?.abort()
+    background.current?.abort()
+  }, [])
   useEffect(() => {
     if (!ready || !term || mode?.pending !== term) return
     mode.consume()
@@ -162,17 +203,48 @@ export default function Ask({ term }: { term?: string }) {
     wait(question)
     edit('')
     fail('')
+    const timeline = !!term && question === term && !turns.length
+    const timeout = new AbortController()
+    let timer = window.setTimeout(() => timeout.abort(), 18000)
+    const signal = AbortSignal.any([controller.signal, timeout.signal])
+    function receive(event: TimelineEvent) {
+      if (signal.aborted) return
+      window.clearTimeout(timer)
+      timer = window.setTimeout(() => timeout.abort(), 22000)
+      if ('answer' in event) {
+        save([{ question, answer: event.answer }])
+        current.current = null
+        background.current = controller
+        wait('')
+        setProgress('正在补全时间轴…')
+      } else if ('shows' in event) {
+        if (!event.shows.length) return
+        save(history => history.map((turn, i) => {
+          if (i || turn.question !== term) return turn
+          const timeline = [...(turn.answer.timeline ?? []), ...event.shows]
+          return { ...turn, answer: { ...turn.answer, timeline } }
+        }))
+      } else setProgress('partial' in event ? '部分作品未能加载' : '')
+    }
     try {
-      const answer = await request<Answer>('ask', { question, history: historyOf(turns) },
-        AbortSignal.any([controller.signal, AbortSignal.timeout(18000)]))
-      if (!controller.signal.aborted) save([...turns, { question, answer }].slice(-30))
+      const answer = await request<Answer | void>('ask', { question, history: historyOf(turns), ...(timeline && { timeline }) },
+        signal, timeline ? body => readTimeline(body, receive) : undefined)
+      if (answer && !signal.aborted) save(history => [...history, { question, answer }].slice(-30))
     } catch (error) {
-      if (!controller.signal.aborted) {
-        fail(message(error))
+      if (controller.signal.aborted) return
+      controller.abort()
+      if (background.current === controller) setProgress('时间轴补充中断，已保留现有结果')
+      else {
+        fail(timeout.signal.aborted ? 'AI 检索超时，请重试' : message(error))
         edit(question)
       }
     } finally {
-      if (!controller.signal.aborted) cancel()
+      window.clearTimeout(timer)
+      if (background.current === controller) background.current = null
+      if (current.current === controller) {
+        current.current = null
+        wait('')
+      }
     }
   }
   function fill(question: string) {
@@ -191,6 +263,7 @@ export default function Ask({ term }: { term?: string }) {
         <MessageCirclePlus size={17} />新对话
       </button>}
     </header>
+    {progress && <p className="hint" role="status">{progress}</p>}
     {!folded && !ready && <div className={'ask-reply ask-setup' + (term ? '' : ' ask-welcome')}>
       <img className="ask-face" src={mascot} alt="小映" />
       <div className="ask-bubble">

@@ -5,6 +5,8 @@ import gamer from '../../server/gamer.json' with { type: 'json' }
 import bilibili from '../../server/bilibili.json' with { type: 'json' }
 import iqiyi from '../../server/iqiyi.json' with { type: 'json' }
 
+export const searchPageSize = 20
+
 // Reuse the public, multilingual episode indexes. This module loads only on the search page.
 export const titles = new Map<number, string[]>()
 for (const { bgm, titles: names } of [...gamer, ...bilibili, ...iqiyi]) {
@@ -71,19 +73,34 @@ export function searchIntent(term: string) {
   const ids = aliases.get(key)
   const id = ids?.size === 1 ? ids.values().next().value : undefined
   const keyword = (!/^\d+$/.test(base) && id && primary(id)) || base
-  return { keyword, season, id, suggestion: !ids ? suggestion(key) : undefined }
+  // The catalogue can return the user's spelling under a different release ID.
+  return { keyword, aliasKey: keyword !== base ? key : undefined, season, id, suggestion: !ids ? suggestion(key) : undefined }
 }
 
 type Intent = ReturnType<typeof searchIntent>
 type Hit = { show: Show; season: number; exact: boolean; matches: boolean }
+const serial = (s: Show) => s.kind === 'TV' || s.kind === 'WEB'
+const special = /总集篇|総集編|[编編]集版|剪辑版|特别篇|特別篇|番外|短篇|特典|外传|外傳|小剧场|迷你剧场|特辑|纪念动画|特别映像|\b(?:OVA|OAD|SP|Recap)\b/i
+const extra = (s: Show) => special.test(s.title) || s.tags.some(t => special.test(t))
+const partMarker = /第\s*[\d一二三四五六七八九十]+\s*部分|[前后後]半部分|\bpart\.?\s*\d+/i
+
 function classify(show: Show, intent: Intent): Hit {
   const key = normalize(intent.keyword)
   if (!key) return { show, exact: false, matches: false, season: 0 }
   const names = [show.title, show.original, ...(titles.get(show.id) ?? []), ...(show.aliases ?? [])]
-  const exact = intent.id === show.id || String(show.id) === intent.keyword || names.some(t => normalize(t) === key)
-  const matches = exact || names.some(t => normalize(t).includes(key))
+  const exact = intent.id === show.id || String(show.id) === intent.keyword || names.some(t => {
+    const title = normalize(t)
+    return title === key || title === intent.aliasKey
+  })
+  const words = intent.keyword.split(/\s+/).map(normalize).filter(Boolean)
+  const matches = exact || names.some(t => {
+    const title = normalize(t)
+    return title.includes(key) || (words.length > 1 && words.every(word => title.includes(word)))
+  })
   let season = 0
-  if (matches && key.length >= 2 && (show.kind === 'TV' || show.kind === 'WEB')) {
+  if (matches && key.length >= 2 && serial(show) && !extra(show)) {
+    // A split cour can be marketed as a new season under a streaming alias.
+    if (partMarker.test(show.title) && !marker.test(show.title)) return { show, exact, matches, season }
     for (const name of names) {
       const part = splitSeason(name)
       if (!part.season) continue
@@ -101,9 +118,13 @@ function classify(show: Show, intent: Intent): Hit {
 export function searchHits(items: Show[], intent: Intent, sort: string) {
   const rows = [...new Map(items.map(s => [s.id, s])).values()].map(s => classify(s, intent))
   // Only infer a first season when a matching numbered sequel exists.
-  const first = rows.find(r => r.exact && !r.season && ['TV', 'WEB'].includes(r.show.kind))
-  if (first && !rows.some(r => r.season === 1) && rows.some(r => r.season === 2))
-    first.season = 1
+  if (!rows.some(r => r.season === 1) && rows.some(r => r.season === 2)) {
+    const candidates = rows.filter(r => r.matches && !r.season && serial(r.show) && !extra(r.show)
+      && !partMarker.test(r.show.title)).sort(byDate)
+    const key = normalize(intent.keyword)
+    const first = candidates.find(r => r.exact) ?? candidates.find(r => normalize(stem(r.show.title)) === key)
+    if (first) first.season = 1
+  }
   function relevance(r: Hit) {
     if (intent.season && r.season === intent.season) return 0
     if (r.exact) return 1
@@ -118,4 +139,119 @@ export function searchHits(items: Show[], intent: Intent, sort: string) {
     return (sort === 'new' ? -1 : 1) * x.localeCompare(y)
   })
   return rows
+}
+
+export type SeriesEntry = { show: Show; season: number; label: string; format: string }
+const byDate = (a: { show: Show }, b: { show: Show }) =>
+  (a.show.date || '9999').localeCompare(b.show.date || '9999') || a.show.id - b.show.id
+
+function stem(title: string) {
+  return splitSeason(title).base.split(/[~～]/)[0].replace(/[!?！？\s]+$/, '')
+}
+
+// A short query needs evidence in the results: an actual base title and a
+// matching family. Don't turn a generic word shared by several shows into a series.
+function seriesRoot(hits: Hit[], intent: Intent) {
+  const key = normalize(intent.keyword)
+  if (key.length < 2 || (/^\d+$/.test(key) && !intent.id)) return
+  const matches = hits.filter(h => h.matches)
+  const shows = matches.filter(h => serial(h.show) && !extra(h.show)).sort(byDate)
+  const exact = shows.find(h => h.show.id === intent.id) ?? shows.find(h => h.exact)
+  if (exact) return stem(exact.show.title)
+  const numbered = shows.find(h => h.season)
+  if (numbered) return intent.keyword
+  if (key.length < 3) return
+  // Movie collections and named arcs can have a shared prefix without a standalone title.
+  const prefixes = matches.filter(h => {
+    const prefix = h.show.title.split(/[：:/之]/, 1)[0]
+    return prefix !== h.show.title && normalize(prefix) === key
+  })
+  if (prefixes.length >= 3 && prefixes.length > matches.length / 2) return intent.keyword
+  const titles = shows.map(h => stem(h.show.title))
+  const root = titles.sort((a, b) => a.length - b.length)[0]
+  if (!root) return
+  const family = titles.filter(t => normalize(t).startsWith(normalize(root)))
+  if (family.length >= 2 && family.length > titles.length / 2) return root
+}
+
+function titlePattern(base: string) {
+  // Match across punctuation changes, keeping the original subtitle for display.
+  const letters = [...normalize(base)].join(String.raw`[^\p{L}\p{N}]*`)
+  return new RegExp(String.raw`(^|[^\p{L}\p{N}]|剧场版|劇場版|电影|总集篇)${letters}`, 'iu')
+}
+
+function subtitle(title: string, pattern: RegExp, corroborated: boolean) {
+  const text = title.normalize('NFKC')
+  const match = pattern.exec(text)
+  if (!match) return
+  const suffix = text.slice(match.index + match[0].length)
+  if (!corroborated && /^[\p{L}\p{N}]/u.test(suffix) &&
+    !/^(?:第|之|剧场版|劇場版|大?电影|外传|特别篇|总集篇|OVA|OAD|SP|[A-Z\d]+(?:[^\p{L}\p{N}]|$)|[改超]$)/u.test(suffix)) return
+  const prefix = text.slice(0, match.index) + match[1]
+  return (prefix + ' ' + suffix).replace(/剧场版|劇場版|大?电影|[《『]\s*[》』]/g, '')
+    .replace(/^[\s·:\/之～~!?.'°\-]+|[\s~\-]+$/g, '').replace(/\s+/g, ' ')
+}
+
+function entryLabel(show: Show, season: number, name: string) {
+  const number = '第 ' + season + ' 季'
+  const part = show.title.match(partMarker)?.[0]
+  if (season && /[~～].+[~～]/.test(show.title)) return number + (part ? ' ' + part : '')
+  if (!season && part && /[~～]/.test(name)) return part
+  if (season) {
+    const variant = name.replace(marker, '').trim()
+    if (part) return number + ' ' + part
+    if (!normalize(variant) || /^[一二三四五六七八九十叁肆伍陆柒参续S]+$/.test(variant)) return number
+    if (marker.test(name) && /^\d+-\d+集$/.test(variant)) return number + ' ' + variant
+    if (marker.test(name) && marker.exec(name)?.index === 0) return variant
+  }
+  return name || (serial(show) ? '本篇' : show.kind)
+}
+
+export function searchSeries(hits: Hit[], intent: Intent): SeriesEntry[] {
+  const root = seriesRoot(hits, intent)
+  if (!root || normalize(root).length < 2) return []
+  const key = normalize(root)
+  const pattern = titlePattern(root)
+  const family = key === normalize(intent.keyword)
+    ? hits : searchHits(hits.map(h => h.show), searchIntent(root), 'match')
+  const base = family.find(h => serial(h.show) && normalize(h.show.title) === key)
+  const originalKey = base && normalize(base.show.original)
+  const tagged = new Set(family.filter(h => h.matches).flatMap(h => h.show.tags))
+  const hasTV = family.some(h => h.matches && h.show.kind === 'TV')
+  const entries: SeriesEntry[] = []
+  for (const { show, season } of [...family].sort(byDate)) {
+    const movie = /^(剧场版|电影)$/.test(show.kind)
+    if (!serial(show) && !movie && !/^(OVA|OAD|SP|特别篇)$/.test(show.kind)) continue
+    // Some translations join the sequel subtitle directly to the series title.
+    const corroborated = !!originalKey && originalKey !== key &&
+      normalize(show.original.replace(/^劇場版/, '')).startsWith(originalKey)
+    const name = subtitle(show.title, pattern, corroborated)
+    const taggedTitle = tagged.has(show.title) && normalize(show.title).endsWith(key)
+    if (name === undefined && !season && !taggedTitle) continue
+    const short = hasTV && show.tags.includes('泡面番')
+    const format = movie ? '剧场版' : serial(show) && !extra(show) && !short ? '' : show.kind
+    const label = entryLabel(show, season, name ?? show.title)
+    entries.push({ show, season, label, format })
+  }
+  return entries.length >= 2 ? entries : []
+}
+
+// Preserve ordinary matches and their season evidence. AI may add verified
+// catalogue entries, but never supplies labels, season numbers or dates.
+export function extendSeries(family: SeriesEntry[], hits: Hit[], intent: Intent, timeline?: Show[]) {
+  if (!timeline?.length) return family
+  const existing = new Map(hits.map(h => [h.show.id, h.show]))
+  const rows = new Map(family.map(e => [e.show.id, e]))
+  const pattern = titlePattern(intent.keyword)
+  for (const candidate of timeline) {
+    if (rows.has(candidate.id)) continue
+    const show = existing.get(candidate.id) ?? candidate
+    const { season } = classify(show, intent)
+    const name = subtitle(show.title, pattern, true) || show.title
+    const label = entryLabel(show, season, name)
+    const format = serial(show) && !extra(show) ? '' : show.kind
+    rows.set(show.id, { show, label, season, format })
+  }
+  if (rows.size === family.length) return family
+  return [...rows.values()].sort(byDate)
 }

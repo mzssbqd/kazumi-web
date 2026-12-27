@@ -4,6 +4,8 @@ import { resolvePage } from './resolver.ts'
 import { cast } from './cast.ts'
 import { attachRooms } from './rooms.ts'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import { promisify } from 'node:util'
+import { gzip } from 'node:zlib'
 import { createReadStream } from 'node:fs'
 import { stat } from 'node:fs/promises'
 import { extname, isAbsolute, resolve, sep } from 'node:path'
@@ -49,16 +51,17 @@ const types: Record<string, string> = {
   '.ts': 'video/mp2t',
   '.vtt': 'text/vtt',
 }
+const compress = promisify(gzip)
+const acceptsGzip = (req: IncomingMessage) => req.headers['accept-encoding']
+  ?.split(',')
+  .some((e) => /^\s*gzip\s*(?:;\s*q=([\d.]+))?$/i.test(e) && !/;\s*q=0(?:\.0*)?\s*$/i.test(e))
 async function staticFile(req: IncomingMessage, out: ServerResponse, path: string) {
   const file = resolve(root, '.' + (path === '/' ? '/index.html' : path))
   if (!file.startsWith(root + sep)) throw new ServiceError('地址无效', 404)
   let selected = file
   if (path.startsWith('/assets/') && /\.(js|css)$/.test(file)) {
     out.setHeader('Vary', 'Accept-Encoding')
-    const gzip = req.headers['accept-encoding']
-      ?.split(',')
-      .some((e) => /^\s*gzip\s*(?:;\s*q=([\d.]+))?$/i.test(e) && !/;\s*q=0(?:\.0*)?\s*$/i.test(e))
-    if (gzip && (await stat(file + '.gz').catch(() => null))?.isFile()) {
+    if (acceptsGzip(req) && (await stat(file + '.gz').catch(() => null))?.isFile()) {
       selected = file + '.gz'
       out.setHeader('Content-Encoding', 'gzip')
     }
@@ -155,9 +158,17 @@ async function api(req: IncomingMessage, action: string, cloud: boolean, paired:
 export function validHost(host?: string) {
   return !!host && /^(localhost|127\.0\.0\.1)(:\d{1,5})?$/.test(host)
 }
-function respond(res: ServerResponse, body: unknown, status = 200) {
+async function respond(res: ServerResponse, body: unknown, status = 200, danmaku = false) {
+  let payload: string | Buffer = JSON.stringify(body)
+  if (danmaku && payload.length >= 4096) {
+    res.setHeader('Vary', 'Accept-Encoding')
+    if (acceptsGzip(res.req)) {
+      payload = await compress(payload, { level: 3 })
+      res.setHeader('Content-Encoding', 'gzip')
+    }
+  }
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' })
-  res.end(JSON.stringify(body))
+  res.end(payload)
 }
 async function handle(
   req: IncomingMessage,
@@ -191,7 +202,7 @@ async function handle(
       if (origin || pairing) throw new ServiceError('请通过登录服务检索', 403)
       return localAsk(req, res, expected, 'local')
     }
-    return respond(res, await api(req, path.slice(5), !!origin, !!pairing))
+    return respond(res, await api(req, path.slice(5), !!origin, !!pairing), 200, path === '/api/danmaku')
   }
   if (!['GET', 'HEAD'].includes(req.method || '')) throw new ServiceError('不支持的操作', 405)
   if (path.startsWith('/media/')) return relay(req, res, path)

@@ -5,7 +5,7 @@ import { cloud, defaults, type Prefs } from './prefs.ts'
 import { blank, decodeSnapshot, merge, type Snapshot } from './sync.ts'
 import { validateRule, type Rule } from '../rules/engine.ts'
 
-if (cloud && !firstProfile) throw Error('尚未确认登录账号')
+if (cloud && (!firstProfile || document.documentElement.hidden)) throw Error('尚未确认登录账号')
 const scope = firstProfile ? ':' + firstProfile.scope : ''
 const keys = {
   prefs: 'kazumi:prefs' + scope,
@@ -92,6 +92,7 @@ export const getLibrary = () => library
 export const getRules = () => rules
 export const usePrefs = () => useSyncExternalStore(subscribe, getPrefs)
 export const useLibrary = () => useSyncExternalStore(subscribe, getLibrary)
+export const useLibraryItem = (id: number) => useSyncExternalStore(subscribe, () => library.items[id])
 export const useLibraryBlocked = () => useSyncExternalStore(subscribe, () => blocked.has(keys.library))
 export const useToast = () => useSyncExternalStore(subscribe, () => alertText)
 export const useRules = () => useSyncExternalStore(subscribe, getRules)
@@ -181,7 +182,13 @@ export function watches(lib: Snapshot, group = true) {
   const rows = Object.values(lib.history)
     .filter((v) => !v.deleted)
     .sort((a, b) => b.at - a.at)
-  return group ? rows.filter((w, i) => rows.findIndex((v) => v.show.id === w.show.id) === i) : rows
+  if (!group) return rows
+  const seen = new Set<number>()
+  return rows.filter(({ show }) => {
+    if (seen.has(show.id)) return false
+    seen.add(show.id)
+    return true
+  })
 }
 window.addEventListener('storage', (e) => {
   if (e.key === keys.library) {
@@ -191,7 +198,8 @@ window.addEventListener('storage', (e) => {
   if (e.key === keys.prefs) prefs = prefsFromStorage()
   if (e.key === keys.rules) rules = rulesFromStorage()
   if (e.key === keys.recent) recent = recentFromStorage()
-  if (cloud) prefs = { ...prefs, muteWords: library.shield?.text || '' }
+  if (cloud && prefs.muteWords !== (library.shield?.text || ''))
+    prefs = { ...prefs, muteWords: library.shield?.text || '' }
   refresh()
 })
 if (cloud && !blocked.has(keys.library)) connect(getLibrary, persist)

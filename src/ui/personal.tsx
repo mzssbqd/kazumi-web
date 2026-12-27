@@ -1,4 +1,4 @@
-import { useState, useSyncExternalStore } from 'react'
+import { useState, useSyncExternalStore, type ReactNode } from 'react'
 import { Bird, Camera, Cat, Fish, Ghost, Orbit, Pencil, Rabbit } from 'lucide-react'
 import { account, firstProfile, type AccountSync } from '../data/account.ts'
 import { avatars, emptyPersonal, validPersonal, type Personal } from '../data/personal.ts'
@@ -137,18 +137,22 @@ function Editor({ sync, original, close }: { sync: AccountSync; original: Person
   )
 }
 
-export function PersonalCard() {
+export function PersonalCard({ children, tags }: { children: ReactNode; tags: string[] }) {
   const profile = usePersonal()
   const [draft, edit] = useState<Personal>()
   return (
     <section className="personal-card" aria-label="个人资料">
       <Avatar value={profile.avatar} />
-      <div>
-        <h2>{profile.nickname || firstProfile?.username || '番映用户'}</h2>
-        <p>{profile.bio || '还没有填写个性签名'}</p>
+      <div className="profile-identity">
+        <h1>{profile.nickname || firstProfile?.username || '番映用户'}</h1>
+        {profile.bio && <p>{profile.bio}</p>}
+        {!!tags.length && <ul aria-label="收藏中常见的标签">
+          {tags.map(tag => <li key={tag}>{tag}</li>)}
+        </ul>}
       </div>
-      {account && <button className="btn secondary" onClick={() => edit(profile)}>
-        <Pencil size={16} />编辑资料
+      {children}
+      {account && <button className="profile-edit" onClick={() => edit(profile)} aria-label="编辑资料">
+        <Pencil size={15} aria-hidden /><span>编辑资料</span>
       </button>}
       {draft && account && <Editor original={draft} close={() => edit(undefined)} sync={account} />}
     </section>

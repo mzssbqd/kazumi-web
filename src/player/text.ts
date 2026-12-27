@@ -123,10 +123,14 @@ export function filterDan(rows: Dan[], p: Prefs) {
     .filter(Boolean)
   const spoken = new Map<string, number>()
   return rows.filter((d) => {
-    if (!p.danmakuSources.includes(d.source) || shield.some((s) => d.text.toLowerCase().includes(s)))
-      return false
+    if (!p.danmakuSources.includes(d.source)) return false
+    if (shield.length) {
+      const text = d.text.toLowerCase()
+      if (shield.some(s => text.includes(s))) return false
+    }
     if (!(d.type === 1 ? p.danmakuScroll : d.type === 4 ? p.danmakuBottom : p.danmakuTop)) return false
-    if (p.danmakuUnique && (spoken.get(d.text) ?? -20) + 12 > d.time) return false
+    if (!p.danmakuUnique) return true
+    if ((spoken.get(d.text) ?? -20) + 12 > d.time) return false
     spoken.set(d.text, d.time)
     return true
   })

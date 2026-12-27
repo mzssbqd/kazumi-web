@@ -140,6 +140,7 @@ export function Search({ params, ai }: { ai?: boolean; params: URLSearchParams }
   const [sort, order] = useView('sort', params.get('sort') || (term ? 'match' : 'heat'))
   const [kind, setKind] = useView('kind', '')
   const [kinds, setKinds] = useState<string[]>([])
+  const [timeline, setTimeline] = useState<Show[]>()
   const types = new Set(['TV', '剧场版', 'WEB', 'OVA', ...kinds])
   if (kind) types.add(kind)
   const [facets, setFacets] = useView<Record<string, string>>('filters', {})
@@ -303,10 +304,10 @@ export function Search({ params, ai }: { ai?: boolean; params: URLSearchParams }
         </div>
       )}
       {Ask && term && mode?.active && <Suspense fallback={null}>
-        <Ask term={term} />
+        <Ask term={term} onTimeline={setTimeline} />
       </Suspense>}
       <Suspense fallback={<Load loading />}>
-        <Results term={term} sort={sort} tags={tags} facets={facets} kind={kind} setKind={setKind} setKinds={setKinds} />
+        <Results term={term} timeline={mode?.active ? timeline : undefined} sort={sort} tags={tags} facets={facets} kind={kind} setKind={setKind} setKinds={setKinds} />
       </Suspense>
       {trace && <Trace close={() => scan(false)} />}
     </div>

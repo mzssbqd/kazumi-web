@@ -1,7 +1,7 @@
 import { ruleURL } from '../src/rules/repository.ts'
 import type { Show } from '../src/data/model.ts'
 
-export const agent = 'mzssbqd/FanYing/0.3.0'
+export const agent = 'mzssbqd/FanYing/0.4.0'
 const api = 'https://api.bgm.tv/v0'
 const next = 'https://next.bgm.tv/p1'
 const mirror = 'https://api.kazumi.fyi/kazumi/v1'

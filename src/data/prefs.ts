@@ -27,6 +27,7 @@ export const defaults = {
   accent: accents[0][0] as string,
   oled: false,
   startup: 'home',
+  profileLayout: 'journal',
   ratings: true,
   dense: false,
   autoNext: true,
