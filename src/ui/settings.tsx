@@ -136,12 +136,12 @@ function Player() {
       <Flag
         label="启用播放手势"
         name="gestures"
-        hint="双击两侧快进或快退，长按倍速，横滑定位，纵滑调节亮度与音量。部分手机需使用系统音量键。"
+        hint="双击中间播放或暂停，双击两侧快退或快进。长按临时变速，横滑定位。全屏时在左右两侧上下滑动可分别调节亮度和音量。"
       />
       <Range label="长按倍速" name="holdSpeed" {...speedRange} unit="×" />
       <Range label="快进与快退" name="seek" min={1} max={90} unit=" 秒" />
       <Range label="隐藏控制栏" name="controls" min={1} max={12} unit=" 秒"
-        hint="轻点画面收起控件，轻点画面底部或从底部上滑可重新显示。" />
+        hint="轻点画面可显示或收起控件。暂停时控件不会自动隐藏。" />
       <Range label="默认音量" name="volume" min={0} max={1} step={0.05} />
       <Flag label="静音" name="muted" />
     </>
@@ -617,8 +617,9 @@ function About() {
       <SourceLink href="https://github.com/Predidit/KazumiRules">KazumiRules</SourceLink>
       <SourceLink href="https://bgm.tv/">Bangumi 番组计划</SourceLink>
       <SourceLink href="https://github.com/bangumi-data/bangumi-data">
-        Bangumi Data · 播放平台资料
+        Bangumi Data · 片名、放送与平台索引（已整理）
       </SourceLink>
+      <SourceLink href="https://creativecommons.org/licenses/by/4.0/">片库许可 · CC BY 4.0</SourceLink>
       {cloud && (
         <>
           <SourceLink href="https://www.npmjs.com/package/@wan0ge/bangumi-data">动画疯与爱奇艺条目索引 · CC BY 4.0</SourceLink>

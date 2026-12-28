@@ -16,7 +16,7 @@ import { Modal } from '../ui/shared.tsx'
 import { VideoOptions, Flag, Option, videoLevels } from '../ui/options.tsx'
 import { type Media, type Pick, prepareMedia } from './source.ts'
 import { queue, type SavedTracks } from './archive.ts'
-import { screenShot, pip, type VideoRef, type usePlayback } from './playback.ts'
+import { screenShot, canPip, pip, type VideoRef, type usePlayback } from './playback.ts'
 
 export function DownloadDialog({
   media,
@@ -152,7 +152,6 @@ export function DownloadDialog({
 export function PlayingOptions({
   video,
   systemFullscreen,
-  webLandscape,
   playback,
   heatHint,
   media,
@@ -160,8 +159,7 @@ export function PlayingOptions({
   until,
   timer,
 }: {
-  systemFullscreen: () => void
-  webLandscape?: () => void
+  systemFullscreen?: () => void
   until: number
   timer: (n: number) => void
   video: VideoRef
@@ -184,7 +182,6 @@ export function PlayingOptions({
     nativeHls,
   } = playback
   const stats = video.current?.getVideoPlaybackQuality?.()
-  const native = video.current?.webkitEnterFullscreen
   return (
     <Modal title="播放设置" close={close}>
       <p className="hint">
@@ -202,32 +199,33 @@ export function PlayingOptions({
           <Camera size={18} />
           截图
         </button>
-        <button
-          className="subtle"
-          onClick={() => {
-            close()
-            void pip(video.current!)
-          }}
-        >
-          <PictureInPicture2 size={18} />
-          画中画
-        </button>
-        {native && (
+        {canPip(video.current) && (
           <button
             className="subtle"
             onClick={() => {
               close()
-              if (webLandscape) webLandscape()
-              else systemFullscreen()
+              void pip(video.current!)
+            }}
+          >
+            <PictureInPicture2 size={18} />
+            画中画
+          </button>
+        )}
+        {systemFullscreen && (
+          <button
+            className="subtle"
+            onClick={() => {
+              close()
+              systemFullscreen()
             }}
           >
             <MonitorPlay size={18} />
-            {webLandscape ? '网页横屏' : '系统全屏'}
+            系统全屏
           </button>
         )}
       </div>
-      {native && webLandscape && (
-        <p className="hint">网页横屏保留弹幕、高能条和字幕。右下角的系统全屏只显示视频和系统控件。</p>
+      {systemFullscreen && video.current?.webkitEnterFullscreen && (
+        <p className="hint">系统播放器由设备控制方向，不显示网页弹幕和外挂字幕。</p>
       )}
       {qualities.length > 1 && (
         <Option label="画质">

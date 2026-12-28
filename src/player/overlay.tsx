@@ -498,13 +498,15 @@ export function useCaptions(media: Playback | undefined, video: VideoRef) {
     },
   }
 }
-export function DanmakuList({ dots, video, onJump }: { dots: Dan[]; video: VideoRef; onJump: () => void }) {
+export function DanmakuList({ dots, total, video, onJump }: { dots: Dan[]; total: number; video: VideoRef; onJump: () => void }) {
   const { danmakuOffset } = usePrefs()
   const [limit, more] = useState(80)
-  if (!dots.length) return <p className="hint">暂无可显示的弹幕，可在视频下方打开弹幕设置，检查匹配和屏蔽规则。</p>
+  if (!dots.length) return <p className="hint">{total
+    ? '当前弹幕已全部过滤，可在「弹幕 → 显示设置」调整。'
+    : '暂无弹幕，可在「弹幕 → 在线匹配」中查找。'}</p>
   return (
     <div className="dan-list">
-      <p>共 {dots.length} 条 · 点击跳转到对应时间</p>
+      <p><b>{total > dots.length ? '筛选后 ' : ''}{dots.length} 条弹幕</b>点按跳转到对应时间</p>
       {dots.slice(0, limit).map((d, i) => {
         const at = Math.max(0, d.time + danmakuOffset)
         return (
@@ -523,7 +525,7 @@ export function DanmakuList({ dots, video, onJump }: { dots: Dan[]; video: Video
   )
 }
 
-export function sendNote(text: string, echo: (note: LiveNote) => void, room?: RoomSession) {
+function sendNote(text: string, echo: (note: LiveNote) => void, room?: RoomSession) {
   if (!text || text.length > 100) return false
   if (room && !room.post(text)) {
     notify('房间已断开，弹幕没有发出')

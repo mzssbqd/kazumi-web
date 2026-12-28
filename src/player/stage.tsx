@@ -1,31 +1,34 @@
 import { Picker } from '../ui/picker.tsx'
 import { siteName } from '../data/brand.ts'
 import { canRelay, cloud, hosted, keyName, shortcutLabels, type Shortcut } from '../data/prefs.ts'
-import { useEffect, useState, useRef, type CSSProperties, type ReactNode } from 'react'
+import { useCallback, useEffect, useState, useRef, type CSSProperties, type ReactNode } from 'react'
 import {
   Captions,
   Cast,
-  ChevronRight,
+  ChevronLeft,
   CircleAlert,
   Download,
   Ellipsis,
   ExternalLink,
   FastForward,
   HardDriveDownload,
-  LoaderCircle,
   Keyboard,
   Lightbulb,
-  RectangleHorizontal,
-  SendHorizontal,
+  ListVideo,
+  LoaderCircle,
+  type LucideIcon,
   Maximize2,
+  MessageSquareMore,
   Minimize2,
   Pause,
   PictureInPicture2,
   Play,
+  RectangleHorizontal,
+  RefreshCw,
+  RotateCw,
   Settings,
   SkipBack,
   SkipForward,
-  Subtitles,
   Users,
   Volume2,
   VolumeX,
@@ -34,16 +37,20 @@ import { prettyTime, type Show } from '../data/model.ts'
 import { usePrefs, updatePrefs, notify } from '../data/store.ts'
 import { episodeAt, type Pick } from './source.ts'
 import { isMedia } from '../rules/engine.ts'
-import { usePlayback, move, type Playback, type VideoRef } from './playback.ts'
+import { usePlayback, canPip, move, type Playback, type VideoRef } from './playback.ts'
 import { usePreviewCache } from './preview.ts'
 import { Scrubber, useHeatCurve } from './scrub.tsx'
 import { useInteraction } from './controls.ts'
-import { type useCaptions, Overlays, TextDialog, sendNote } from './overlay.tsx'
+import { type useCaptions, Overlays, TextDialog } from './overlay.tsx'
+import { EpisodeList } from './open.tsx'
 import type { LiveNote, RoomSession } from './together.tsx'
 import { Upscale } from './upscale.tsx'
 import { PlayingOptions, External, DownloadDialog } from './actions.tsx'
-import { confirmAction, Modal } from '../ui/shared.tsx'
+import { Collect, Favorite, Modal } from '../ui/shared.tsx'
 import { SpeedControl, videoLevels } from '../ui/options.tsx'
+
+type PlayerTool = { label: string; Icon: LucideIcon; run: () => void; desktop?: boolean }
+
 function PlaybackFeedback({ info }: { info: ReturnType<typeof useInteraction>['info'] }) {
   if (typeof info === 'string') return <output className="hud">{info}</output>
   const rewind = 'seek' in info && info.seek < 0
@@ -67,6 +74,7 @@ type StageProps = {
   video: VideoRef
   tracks: ReturnType<typeof useCaptions>
   openEpisodes: () => void
+  chooseEpisode: (p: Pick) => void
   wide: boolean
   toggleWide: () => void
   lightsOff: boolean
@@ -90,6 +98,7 @@ type StageProps = {
 export function Stage({
   tracks,
   openEpisodes,
+  chooseEpisode,
   wide,
   toggleWide,
   lightsOff,
@@ -113,8 +122,7 @@ export function Stage({
 }: StageProps) {
   const p = usePrefs()
   const s = usePlayback(video, media, next)
-  const ui = useInteraction(video, show?.title || siteName, !!media, s.paused, next, prev)
-  const [editing, edit] = useState(false)
+  const ui = useInteraction(video, show?.title || siteName, media, s.paused, next, prev)
   const hint = (key: Shortcut) => shortcutLabels[key] + ' (' + keyName(p.shortcuts[key]) + ')'
   const [dialog, showDialog] = useState('')
   const [until, timer] = useState(0)
@@ -132,7 +140,10 @@ export function Stage({
     )
     return () => clearTimeout(timeout)
   }, [until, video])
-  const close = () => showDialog('')
+  const close = () => {
+    showDialog('')
+    ui.controls()
+  }
   useEffect(() => {
     const v = video.current
     if (!v || !media || session) {
@@ -140,7 +151,7 @@ export function Stage({
       return
     }
     // Only resume a pause we created. A room pause would also pause everyone else.
-    if ((dialog === '弹幕' || editing) && p.pauseOnEdit) {
+    if (dialog === '弹幕' && p.pauseOnEdit) {
       if (!v.paused) {
         pausedForEditor.current = media.url
         v.pause()
@@ -153,7 +164,7 @@ export function Stage({
           if (e.name !== 'AbortError') notify(e.message)
         })
     }
-  }, [dialog, editing, video, p.pauseOnEdit, session, media])
+  }, [dialog, video, p.pauseOnEdit, session, media])
   const poster = show?.cover
   const title = media?.entry.label || ''
   const active = media && !error
@@ -169,8 +180,20 @@ export function Stage({
   const previewCache = usePreviewCache(video, previewMedia, p.lowMemory)
   const [previewing, preview] = useState(false)
   const [choosing, setChoosing] = useState(false)
+  const { controls } = ui
+  const menuChanged = useCallback((open: boolean) => {
+    setChoosing(open)
+    // Dismissing a picker on pointerdown must leave the tapped control in place until click.
+    if (!open) controls()
+  }, [controls])
   const visible = choosing || ui.show || !!dialog || previewing
-  const nextButton = (
+  const muteButton = (
+    <button className="icon mute" title={hint('mute')} aria-label={p.muted ? '解除静音' : '静音'}
+      onClick={() => ui.action('mute')}>
+      {p.muted ? <VolumeX /> : <Volume2 />}
+    </button>
+  )
+  const nextButton = (prev || next) && (
     <button aria-label="下一集" title={hint('next')} className="icon next-episode" disabled={!next} onClick={next}>
       <SkipForward fill="currentColor" />
     </button>
@@ -191,7 +214,6 @@ export function Stage({
   useEffect(() => {
     if (!media) {
       close()
-      edit(false)
       preview(false)
     }
   }, [media])
@@ -199,38 +221,48 @@ export function Stage({
     if (!tracks.dots.length && !p.danmakuAuto && !p.danmaku) showDialog('弹幕')
     else ui.action('danmaku')
   }
-  const danmakuTool = { label: '弹幕', Icon: Subtitles, run: () => showDialog('弹幕') }
-  const tools = [
+  const quickTools: PlayerTool[] = [
     { label: '字幕', Icon: Captions, run: () => showDialog('字幕') },
-    ...(!hosted ? [{ label: '一起看', Icon: Users, run: room }] : []),
-    { label: '快捷键', desktop: true, Icon: Keyboard, run: () => showDialog('快捷键') },
-    { label: '投屏', Icon: Cast, run: cast },
-    { label: '画中画', Icon: PictureInPicture2, run: () => ui.action('pip') },
-    ...(media?.via === '离线缓存'
-      ? [
-          {
-            label: '缓存列表',
-            Icon: HardDriveDownload,
-            run: () => {
-              location.hash = '#/downloads'
-            },
-          },
-        ]
-      : [{ label: '缓存', Icon: Download, run: () => showDialog('离线缓存') }]),
-    ...(media?.direct && p.showExternal
-      ? [{ label: '外部播放', Icon: ExternalLink, run: () => showDialog('外部播放') }]
-      : []),
+    media?.via === '离线缓存'
+      ? { label: '缓存列表', Icon: HardDriveDownload, run: () => { location.hash = '#/downloads' } }
+      : { label: '缓存', Icon: Download, run: () => showDialog('离线缓存') },
   ]
-  const retryRelay = async () => {
-    if (cloud && !pick?.relay && !await confirmAction('视频将经过你的服务器，播放会消耗服务器流量。切换到中转？', '切换到中转'))
-      return
-    reconnect(!pick?.relay)
+  const retryRelay = () => {
+    if (pick?.relay) reconnect(false)
+    else showDialog('切换到中转')
   }
+  function menuTools() {
+    const tools: PlayerTool[] = []
+    if (ui.full) {
+      tools.push({ label: '弹幕', Icon: MessageSquareMore, run: () => showDialog('弹幕') }, ...quickTools)
+      tools.push({ label: '换源', Icon: RefreshCw, run: switchSource })
+    }
+    tools.push({ label: '播放设置', Icon: Settings, run: () => showDialog('播放设置') })
+    if (!ui.full) tools.push({ label: '关灯', Icon: Lightbulb, run: toggleLights, desktop: true })
+    if (!hosted) tools.push({ label: '一起看', Icon: Users, run: room })
+    const v = video.current
+    if ((!hosted && media?.direct) || v?.webkitShowPlaybackTargetPicker || v?.remote)
+      tools.push({ label: '投屏', Icon: Cast, run: cast })
+    if (canPip(v)) tools.push({ label: '画中画', Icon: PictureInPicture2, run: () => ui.action('pip') })
+    if (media?.direct && p.showExternal)
+      tools.push({ label: '外部播放', Icon: ExternalLink, run: () => showDialog('外部播放') })
+    if (relay) tools.push({ label: pick?.relay ? '改用直连' : '改用中转', Icon: RefreshCw, run: retryRelay })
+    tools.push({ label: '快捷键', Icon: Keyboard, run: () => showDialog('快捷键'), desktop: true })
+    return tools
+  }
+  const canChoose = pick && (pick.channel.roads.length > 1 || pick.channel.roads[pick.road]?.episodes.length > 1)
+  const episodesButton = canChoose && (
+    <button className="open-episodes" aria-label="打开选集面板" onClick={ui.full ? () => showDialog('选集') : openEpisodes}>
+      <ListVideo size={19} />选集
+    </button>
+  )
   const screen = (
       <div
         className={'stage' + (ui.full ? ' theater' : '') + (visible ? ' visible' : '')}
+        data-landscape={ui.landscape || undefined}
+        data-gestures={p.gestures}
         style={{ '--fit': p.fit, '--light': ui.brightness } as React.CSSProperties}
-        onPointerMove={e => { if (e.pointerType === 'mouse' && !e.buttons) ui.controls() }}
+        onPointerMove={e => { if (e.pointerType === 'mouse' && !e.buttons && matchMedia('(any-hover: hover)').matches) ui.controls() }}
       >
         <video
           key={media?.attempt}
@@ -282,13 +314,14 @@ export function Stage({
             <p>{error}</p>
             <div className="row">
               {suggestion}
-              <button onClick={() => reconnect()}>重试</button>
+              <button className="retry" onClick={() => reconnect()}><RotateCw size={16} />重试</button>
               {relay && (
                 <button className="link" onClick={retryRelay}>
                   {pick?.relay ? '改用直连' : cloud ? '服务器中转' : '尝试中转'}
                 </button>
               )}
-              <button onClick={switchSource}>换源</button>
+              <button onClick={switchSource}><RefreshCw size={16} />换源</button>
+              {ui.full && episodesButton}
               {sourcePage?.startsWith('https://') && !isMedia(sourcePage) && (
                 <a className="link" href={sourcePage} target="_blank" rel="noopener noreferrer">
                   打开来源页 <ExternalLink size={14} />
@@ -296,6 +329,11 @@ export function Stage({
               )}
             </div>
           </div>
+        )}
+        {ui.full && (!active || visible) && (
+          <button className="exit-theater" aria-label="退出全屏" onClick={ui.fullscreen}>
+            <ChevronLeft size={22} />退出
+          </button>
         )}
         {active && (
           <>
@@ -310,19 +348,23 @@ export function Stage({
             {visible && (
               <>
                 <div className="stage-top">
-                  <span>
-                    {show?.title}　{title}
-                  </span>
-                  {!ui.full && <button className="open-episodes" aria-label="打开选集面板" onClick={openEpisodes}>选集</button>}
-                  <button className="icon" aria-label="播放器菜单" onClick={() => showDialog('更多')}>
+                  {ui.full && <span>{show?.title}　{title}</span>}
+                  {muteButton}
+                  {s.time < p.intro && p.intro < s.length && (
+                    <button className="skip-intro" onClick={() => move(video.current!, p.intro)}>
+                      <FastForward size={16} />跳过片头
+                    </button>
+                  )}
+                  {episodesButton}
+                  {ui.full && <button className="icon" aria-label="播放器菜单" onClick={() => showDialog('更多')}>
                     <Ellipsis />
-                  </button>
+                  </button>}
                 </div>
                 {!s.busy && (
                   <div className="transport">
-                    <button aria-label="上一集" title={hint('previous')} className="icon" disabled={!prev} onClick={prev}>
+                    {(prev || next) && <button aria-label="上一集" title={hint('previous')} className="icon" disabled={!prev} onClick={prev}>
                       <SkipBack fill="currentColor" />
-                    </button>
+                    </button>}
                     <button
                       aria-label={s.paused ? '播放' : '暂停'}
                       className="center-play"
@@ -348,14 +390,7 @@ export function Stage({
                       {s.paused ? <Play fill="currentColor" /> : <Pause fill="currentColor" />}
                     </button>
                     {nextButton}
-                    <button
-                      className="icon"
-                      title={hint('mute')}
-                      aria-label={p.muted ? '解除静音' : '静音'}
-                      onClick={() => ui.action('mute')}
-                    >
-                      {p.muted ? <VolumeX /> : <Volume2 />}
-                    </button>
+                    {muteButton}
                     <input
                       className="volume-slider"
                       type="range"
@@ -367,8 +402,8 @@ export function Stage({
                       step=".01"
                       onChange={(e) => updatePrefs({ volume: +e.target.value, muted: false })}
                     />
-                    <span className="clock">
-                      {prettyTime(s.time)} <span>/ {prettyTime(s.length)}</span>
+                    <span className="clock" data-hours={s.length >= 3600 || undefined}>
+                      {prettyTime(s.time)} <span>{prettyTime(s.length)}</span>
                     </span>
                     <button
                       aria-pressed={p.danmaku}
@@ -377,13 +412,13 @@ export function Stage({
                       title={hint('danmaku')}
                       onClick={toggleDanmaku}
                     >
-                      弹
+                      <span>弹</span>
                     </button>
                     {s.qualities.length > 1 && (
-                      <Picker quick="quality" label="切换画质" value={s.quality} onOpenChange={setChoosing}
+                      <Picker quick="quality" label="切换画质" value={s.quality} onOpenChange={menuChanged}
                         options={videoLevels(s.qualities)} onChange={s.changeLevel} />
                     )}
-                    <SpeedControl rate={s.rate} onOpenChange={setChoosing} />
+                    <SpeedControl rate={s.rate} onOpenChange={menuChanged} />
                     <button className="icon" aria-label="播放设置" onClick={() => showDialog('播放设置')}>
                       <Settings />
                     </button>
@@ -396,7 +431,7 @@ export function Stage({
                     <button
                       className="icon"
                       title={hint('full')}
-                      aria-label={ui.full ? '退出全屏' : '全屏'}
+                      aria-label={ui.full ? '缩小画面' : '全屏'}
                       onClick={ui.fullscreen}
                     >
                       {ui.full ? <Minimize2 /> : <Maximize2 />}
@@ -404,12 +439,6 @@ export function Stage({
                   </div>
                 </div>
               </>
-            )}
-            {visible && s.time < p.intro && p.intro < s.length && (
-              <button className="skip-intro" onClick={() => move(video.current!, p.intro)}>
-                <FastForward size={15} />
-                跳过片头
-              </button>
             )}
           </>
         )}
@@ -422,22 +451,36 @@ export function Stage({
             ))}
           </Modal>
         )}
+        {dialog === '切换到中转' && (
+          <Modal title="切换到中转" close={close}>
+            <p>视频将经过{cloud ? '私人服务器' : '本机服务'}，会消耗服务端流量。切换到中转？</p>
+            <div className="row confirm-actions">
+              <button className="btn secondary" onClick={close}>取消</button>
+              <button className="btn primary" onClick={() => { close(); reconnect(true) }}>切换到中转</button>
+            </div>
+          </Modal>
+        )}
+        {dialog === '选集' && pick && show && (
+          <Modal title="选集" close={close}>
+            <EpisodeList pick={pick} show={show} choose={p => {
+              close()
+              chooseEpisode(p)
+            }} />
+          </Modal>
+        )}
         {dialog === '更多' && (
           <Modal title="更多" close={close}>
-            <div className="choices">
-              {[danmakuTool, ...tools].map(({ label, Icon, run }) => (
+            <div className="player-menu">
+              {menuTools().map(({ label, Icon, run, desktop }) => (
                 <button
                   key={label}
+                  className={desktop ? 'desktop-tool' : undefined}
                   onClick={() => {
                     close()
                     run()
                   }}
                 >
-                  <span className="row">
-                    <Icon size={18} />
-                    {label}
-                  </span>
-                  <ChevronRight size={16} />
+                  <Icon size={22} />{label}
                 </button>
               ))}
             </div>
@@ -446,7 +489,6 @@ export function Stage({
         {dialog === '播放设置' && media && (
           <PlayingOptions
             systemFullscreen={ui.systemFullscreen}
-            webLandscape={ui.webLandscape}
             until={until}
             timer={timer}
             video={video}
@@ -489,54 +531,23 @@ export function Stage({
       {lightsOff && <button className="restore-light" onClick={toggleLights}><Lightbulb size={16} />开灯</button>}
       <div ref={ui.stage} className="fullscreen-frame">{screen}</div>
       {media && (
-        <div className="media-toolbar">
-          <div className="row dan-bar">
-            <button className="dan-switch" aria-pressed={p.danmaku} aria-label="显示弹幕"
-              onClick={toggleDanmaku} title={hint('danmaku')}>弹</button>
-            <button className="dan-options" title={filtered ? '弹幕已全部过滤，请检查显示设置' : tracks.status || '弹幕设置'} onClick={() => showDialog('弹幕')}>
-              <Settings size={17} />弹幕{filtered ? ' · 已过滤' : tracks.dots.length ? ' ' + tracks.dots.length
-                : tracks.phase ? ' · ' + tracks.phase : ''}
-              {tracks.pending && <LoaderCircle size={14} className="spin" aria-hidden="true" />}
-            </button>
-            <form className="dan-compose" key={media.attempt} onSubmit={e => {
-              e.preventDefault()
-              const input = e.currentTarget.querySelector('input')!
-              if (sendNote(input.value.trim(), echo)) {
-                input.value = ''
-                input.blur()
-              }
-            }}>
-              <input aria-label="写一条仅自己可见的弹幕" placeholder="发条弹幕，仅自己可见" maxLength={100}
-                onFocus={() => edit(true)} onBlur={() => edit(false)} required />
-              <button title="仅自己可见" aria-label="发送仅自己可见的弹幕"><SendHorizontal size={16} /><span>发送</span></button>
-            </form>
-          </div>
-          <div className="playback-tools">
-            <button
-              className="via"
-              disabled={!relay}
-              title={relay ? '切换连接方式' : ''}
-              onClick={async () => {
-                if (
-                  cloud ||
-                  pick?.relay ||
-                  await confirmAction('中转会让整段视频经过本机服务，可能增加带宽消耗。切换到中转？', '切换到中转')
-                )
-                  retryRelay()
-              }}
-            >
-              {media.via}
-              {relay && <ChevronRight size={14} />}
-            </button>
-            <button className="subtle light-toggle" onClick={toggleLights} aria-pressed={lightsOff}>
-              <Lightbulb size={18} />{lightsOff ? '开灯' : '关灯'}
-            </button>
-            {tools.map(({ label, Icon, run, desktop }) => (
-              <button className={desktop ? 'subtle desktop-tool' : 'subtle'} key={label} onClick={run}>
-                <Icon size={18} />{label}
-              </button>
-            ))}
-          </div>
+        <div className="media-toolbar" role="group" aria-label="视频操作">
+          <button className="dan-options" title={filtered ? '弹幕已全部过滤，请检查显示设置' : tracks.status || '弹幕设置'}
+            onClick={() => showDialog('弹幕')}>
+            {tracks.pending ? <LoaderCircle size={20} className="spin" /> : <MessageSquareMore size={21} />}
+            <span>弹幕{filtered ? ' · 已过滤' : tracks.dots.length ? ' ' + tracks.dots.length
+              : tracks.phase ? ' · ' + tracks.phase : ''}</span>
+          </button>
+          {quickTools.map(({ label, Icon, run }) => (
+            <button key={label} onClick={run}><Icon size={21} />{label}</button>
+          ))}
+          <button onClick={() => showDialog('更多')} aria-label="播放器菜单"><Ellipsis size={22} />更多</button>
+          {show && show.id > 0 && (
+            <div className="watch-save">
+              <Collect show={show} />
+              <Favorite show={show} />
+            </div>
+          )}
         </div>
       )}
     </>

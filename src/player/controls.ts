@@ -1,140 +1,166 @@
-import { useRef, useState, useEffect, useEffectEvent, type PointerEvent as Pointer } from 'react'
+import { useCallback, useRef, useState, useEffect, useEffectEvent, type PointerEvent as Pointer } from 'react'
 import { prettyTime } from '../data/model.ts'
 import { usePrefs, updatePrefs, getPrefs, notify } from '../data/store.ts'
 import type { Shortcut } from '../data/prefs.ts'
-import { clamp, move, play, pip, playerPoint, screenShot, speedRange, type VideoRef } from './playback.ts'
+import { clamp, move, play, pip, playerPoint, screenShot, speedRange, type Playback, type VideoRef } from './playback.ts'
 
 const holdDelay = 470
 
 type Feedback = string | { rate: number } | { seek: number }
 
-type Touch = {
+type Gesture = {
+  id: number
   x: number
   y: number
-  bottom: boolean
+  revealOnly: boolean
   right: boolean
   at: number
   volume: number
   brightness: number
-  action?: 'scrub' | 'light' | 'volume' | 'hold' | 'controls'
+  rate?: number
+  action?: 'scrub' | 'light' | 'volume' | 'hold' | 'ignore'
   target?: number
 }
+
+type Tap = { at: number; x: number; y: number; zone: number; visible: boolean }
+
+function touchScreen() {
+  return matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0
+}
+
 export function useInteraction(
   video: VideoRef,
   title: string,
-  enabled: boolean,
+  media: Playback | undefined,
   paused: boolean,
   next?: () => void,
   prev?: () => void,
 ) {
   const stage = useRef<HTMLDivElement>(null)
   const prefs = usePrefs()
-  const [full, expand] = useState(false),
+  const [mode, setMode] = useState<'inline' | 'web' | 'browser'>('inline'),
     [shown, show] = useState(true),
     [info, hud] = useState<Feedback>(''),
     [brightness, brighten] = useState(1)
+  const full = mode !== 'inline'
   const hintTimer = useRef(0),
     hideTimer = useRef(0),
     hold = useRef(0),
     single = useRef(0),
-    lastTap = useRef(0),
-    explained = useRef(false)
-  const touch = useRef<Touch | null>(null)
+    lastClick = useRef(0),
+    lastTap = useRef<Tap | null>(null)
+  const touch = useRef<Gesture | null>(null)
   const flash = (feedback: Feedback) => {
     hud(feedback)
     clearTimeout(hintTimer.current)
     hintTimer.current = window.setTimeout(() => hud(''), 1050)
   }
-  const explainControls = () => {
-    if (explained.current) return
-    explained.current = true
-    flash('轻点底部或从底部上滑显示控件')
-  }
-  const controls = (visible = true) => {
+  const controls = useCallback((visible = true) => {
     show(visible)
     clearTimeout(hideTimer.current)
-    if (visible && !video.current?.paused)
+    if (visible && video.current && !video.current.paused)
       hideTimer.current = window.setTimeout(() => show(false), getPrefs().controls * 1000)
-  }
+  }, [video])
   const toggle = () => {
     const v = video.current
-    if (!v || !enabled) return
+    if (!v || !media) return
     if (v.paused) play(v)
     else v.pause()
   }
+  async function browserFullscreen() {
+    const frame = stage.current
+    if (!frame) return
+    try {
+      await frame.requestFullscreen()
+    } catch {
+      if (stage.current === frame) setMode('web')
+    }
+  }
   function systemFullscreen() {
     const v = video.current
-    if (!v?.webkitEnterFullscreen) return
+    if (!v?.webkitEnterFullscreen) return browserFullscreen()
     if (!v.readyState) return flash('视频加载后再试全屏')
     if (v.webkitSupportsFullscreen === false) return flash('当前视频不支持系统全屏')
     try {
-      // iPhone presents the video separately. Leave the page in its inline layout.
       v.webkitEnterFullscreen()
+      setMode('inline')
     } catch {
       flash('系统全屏未能打开')
     }
   }
-  function webLandscape() {
-    expand(true)
-  }
   async function fullscreen() {
-    const s = stage.current
-    if (!s) return
-    if (document.fullscreenElement) {
-      await document.exitFullscreen()
-      return
-    }
-    if (full) {
-      expand(false)
-      return
-    }
-    if (document.fullscreenEnabled && s.requestFullscreen) {
+    if (!stage.current) return
+    if (document.fullscreenElement === stage.current) {
       try {
-        await s.requestFullscreen()
-        return
+        await document.exitFullscreen()
       } catch {
-        if (stage.current !== s) return
+        if (document.fullscreenElement === stage.current) flash('请用浏览器的退出全屏按钮')
       }
-    }
-    if (video.current?.webkitEnterFullscreen) return systemFullscreen()
-    webLandscape()
+    } else if (full) {
+      setMode('inline')
+    } else if (touchScreen() || !document.fullscreenEnabled || !stage.current.requestFullscreen) {
+      // Keep the same inline video and overlays, even when the phone cannot rotate.
+      setMode('web')
+    } else await browserFullscreen()
   }
-  const restoreControls = useEffectEvent(() => controls())
   useEffect(() => {
     const frame = stage.current
-    const update = () => expand(document.fullscreenElement === stage.current)
+    const update = () => setMode(document.fullscreenElement === frame ? 'browser' : 'inline')
     const returned = (event: Event) => {
-      if (event.target === video.current) restoreControls()
+      if (event.target === video.current) controls()
     }
+    // pointerup can reveal a button directly under the finger. Suppress only
+    // the compatibility click from that touch, including on the rotated rail.
+    const consumed = (event: TouchEvent) => {
+      if (event.cancelable && event.target instanceof Element &&
+          event.target.matches('.gesture-pad, .scrubber input')) event.preventDefault()
+    }
+    frame?.addEventListener('touchend', consumed, { passive: false })
     frame?.addEventListener('webkitendfullscreen', returned, true)
     document.addEventListener('fullscreenchange', update)
     return () => {
+      frame?.removeEventListener('touchend', consumed)
       frame?.removeEventListener('webkitendfullscreen', returned, true)
       document.removeEventListener('fullscreenchange', update)
     }
-  }, [video])
+  }, [video, controls])
   useEffect(() => {
-    if (!full || document.fullscreenElement !== stage.current || !matchMedia('(pointer: coarse)').matches) return
-    const orientation = screen.orientation as ScreenOrientation & { lock?: (mode: 'landscape') => Promise<void> }
-    if (!orientation?.lock) return
-    // CSS handles portrait viewports while the OS rotates or if it denies the lock.
-    const attempt = orientation.lock('landscape').then(() => true, () => false)
-    return () => {
-      void attempt.then(locked => { if (locked) orientation.unlock() })
+    if (mode !== 'web') return
+    // Consume a system Back request without adding a duplicate episode to history.
+    const { CloseWatcher } = window as Window & {
+      CloseWatcher?: new () => EventTarget & { destroy: () => void }
     }
-  }, [full])
+    const watcher = CloseWatcher && new CloseWatcher()
+    watcher?.addEventListener('close', () => setMode('inline'))
+    return () => watcher?.destroy()
+  }, [mode])
   useEffect(() => {
-    const immersive = full && matchMedia('(pointer: coarse)').matches
-    controls(!immersive)
-    if (immersive) explainControls()
+    controls()
     return () => clearTimeout(hideTimer.current)
-  }, [paused, prefs.controls, full])
-  useEffect(
-    () => () => {
-      ;[hintTimer, hold, single].forEach((timer) => clearTimeout(timer.current))
-    },
-    [],
-  )
+  }, [paused, prefs.controls, mode, media, controls])
+  useEffect(() => {
+    const v = video.current
+    const cancel = () => {
+      const current = touch.current
+      touch.current = null
+      if (v && current?.rate !== undefined) v.playbackRate = current.rate
+      lastTap.current = null
+      lastClick.current = 0
+      clearTimeout(single.current)
+      clearTimeout(hold.current)
+      clearTimeout(hintTimer.current)
+      hud('')
+    }
+    window.addEventListener('blur', cancel)
+    window.addEventListener('pagehide', cancel)
+    document.addEventListener('visibilitychange', cancel)
+    return () => {
+      cancel()
+      window.removeEventListener('blur', cancel)
+      window.removeEventListener('pagehide', cancel)
+      document.removeEventListener('visibilitychange', cancel)
+    }
+  }, [video, media, mode])
   const seek = (d: number, reveal = true) => {
     if (!video.current) return
     move(video.current, video.current.currentTime + d)
@@ -143,6 +169,11 @@ export function useInteraction(
   }
   function volume(value: number) {
     const vol = Math.round(clamp(value, 0, 1) * 100) / 100
+    const v = video.current
+    if (v) {
+      v.volume = vol
+      if (Math.abs(v.volume - vol) > 0.01) return flash('请用设备音量键调节')
+    }
     updatePrefs({ volume: vol, muted: !vol })
     flash('音量 ' + Math.round(vol * 100) + '%')
   }
@@ -210,7 +241,7 @@ export function useInteraction(
   }
   const runShortcut = useEffectEvent(action)
   useEffect(() => {
-    if (!enabled) return
+    if (!media && !full) return
     let pending: { code: string; key: Shortcut; timer: number; rate?: number } | undefined
     function release(e?: KeyboardEvent) {
       if (!pending || (e && e.code !== pending.code)) return
@@ -232,10 +263,12 @@ export function useInteraction(
         e.defaultPrevented
       )
         return
-      if (e.key === 'Escape' && full) {
-        expand(false)
+      if (e.key === 'Escape' && mode === 'web') {
+        e.preventDefault()
+        setMode('inline')
         return
       }
+      if (!media) return
       if (
         e.target instanceof HTMLElement &&
         e.target.closest('select,input,textarea,[contenteditable],button:focus-visible,a:focus-visible')
@@ -267,40 +300,46 @@ export function useInteraction(
       window.removeEventListener('blur', cancel)
       document.removeEventListener('visibilitychange', cancel)
     }
-  }, [enabled, full, video])
+  }, [media, mode, video])
   function down(e: Pointer) {
-    if (!enabled || !e.isPrimary || e.button !== 0 || !video.current) return
+    const v = video.current
+    if (!media || !v || !e.isPrimary || e.button !== 0) return
     const { x, y, width, height } = playerPoint(e)
     e.currentTarget.setPointerCapture(e.pointerId)
-    const cur: Touch = {
-      x, y,
-      bottom: e.pointerType !== 'mouse' && y >= height - clamp(height * 0.2, 44, 80),
-      at: video.current.currentTime,
+    const cur: Gesture = {
+      id: e.pointerId, x, y,
+      // A finger looking for the hidden timeline must not start a blind seek.
+      revealOnly: !shown && e.pointerType !== 'mouse' && y >= height - Math.min(height * 0.32, 86),
+      at: v.currentTime,
       brightness,
       volume: prefs.volume,
       right: x > width / 2,
     }
     touch.current = cur
-    if (!prefs.gestures || paused) return
+    if (!prefs.gestures || v.paused || cur.revealOnly) return
     hold.current = window.setTimeout(() => {
-      if (!cur.action && video.current) {
+      if (touch.current === cur && !cur.action && !v.paused) {
         cur.action = 'hold'
-        startHold(video.current)
+        cur.rate = v.playbackRate
+        startHold(v)
       }
     }, holdDelay)
   }
   function drag(e: Pointer) {
     const cur = touch.current,
       v = video.current
-    if (!v || !cur || cur.action === 'hold') return
+    if (!v || !cur || cur.id !== e.pointerId || cur.action === 'hold' || cur.action === 'ignore') return
     const { x, y, width, height } = playerPoint(e)
-    const dx = x - cur.x,
-      dy = cur.y - y
-    if (!cur.action && Math.max(Math.abs(dx), Math.abs(dy)) < 12) return
+    const dx = x - cur.x, dy = cur.y - y
+    const horizontal = Math.abs(dx), vertical = Math.abs(dy)
+    if (!cur.action && Math.max(horizontal, vertical) < (e.pointerType === 'mouse' ? 10 : 18)) return
     clearTimeout(hold.current)
-    if (!cur.action && !shown && cur.bottom && dy > Math.abs(dx)) cur.action = 'controls'
-    if (!prefs.gestures || cur.action === 'controls') return
-    cur.action ??= Math.abs(dx) > Math.abs(dy) ? 'scrub' : cur.right ? 'volume' : 'light'
+    if (!cur.action) {
+      if (cur.revealOnly || !prefs.gestures) cur.action = 'ignore'
+      else if (horizontal > vertical * 1.35) cur.action = 'scrub'
+      else if (full && vertical > horizontal * 1.35) cur.action = cur.right ? 'volume' : 'light'
+      else cur.action = 'ignore'
+    }
     if (cur.action === 'scrub' && Number.isFinite(v.duration)) {
       const n = clamp(cur.at + (dx / width) * Math.min(180, v.duration), 0, v.duration)
       cur.target = n
@@ -312,48 +351,51 @@ export function useInteraction(
     } else if (cur.action === 'volume') volume(cur.volume + dy / height)
   }
   function up(e: Pointer) {
-    clearTimeout(hold.current)
     const cur = touch.current,
       v = video.current
-    if (!cur || !v) return
+    if (!cur || cur.id !== e.pointerId || !v) return
+    clearTimeout(hold.current)
     touch.current = null
-    if (cur.action === 'hold') {
-      v.playbackRate = prefs.speed
+    const previous = lastTap.current
+    lastTap.current = null
+    if (cur.rate !== undefined) {
+      v.playbackRate = cur.rate
       hud('')
       return
     }
-    if (e.type === 'pointercancel') return
+    if (e.type !== 'pointerup') return
+    if (cur.revealOnly) return controls()
     if (cur.target !== undefined) {
       move(v, cur.target)
-      return
-    }
-    if (cur.action === 'controls' || (!shown && cur.bottom && !cur.action)) {
-      lastTap.current = 0
-      hud('')
       controls()
       return
     }
     if (cur.action) return
+    const at = performance.now()
     if (e.pointerType === 'mouse') {
-      if (performance.now() - lastTap.current < 260 && lastTap.current) {
+      if (lastClick.current && at - lastClick.current < 260) {
         clearTimeout(single.current)
         void fullscreen()
-        lastTap.current = 0
+        lastClick.current = 0
       } else {
-        lastTap.current = performance.now()
+        lastClick.current = at
         single.current = window.setTimeout(toggle, 265)
       }
-    } else if (prefs.gestures && performance.now() - lastTap.current < 300 && lastTap.current) {
-      lastTap.current = 0
-      clearTimeout(single.current)
-      const { x, width } = playerPoint(e)
-      const pos = x / width
-      if (pos > 0.33 && pos < 0.67) toggle()
-      else seek(pos < 0.5 ? -prefs.seek : prefs.seek, false)
+      return
+    }
+
+    const { x, y, width } = playerPoint(e)
+    const zone = x < width / 3 ? -1 : x > width * 2 / 3 ? 1 : 0
+    if (prefs.gestures && previous && at - previous.at < 280 && zone === previous.zone &&
+        Math.hypot(x - previous.x, y - previous.y) < 48) {
+      if (!zone) toggle()
+      else {
+        seek(zone * prefs.seek, false)
+        controls(previous.visible)
+      }
     } else {
-      lastTap.current = performance.now()
-      if (shown) controls(false)
-      else explainControls()
+      lastTap.current = { at, x, y, zone, visible: shown }
+      controls(!shown)
     }
   }
   return {
@@ -366,13 +408,14 @@ export function useInteraction(
     toggle,
     action,
     fullscreen,
-    systemFullscreen,
-    webLandscape: !full && !(document.fullscreenEnabled && stage.current?.requestFullscreen)
-      ? webLandscape : undefined,
+    systemFullscreen: touchScreen() && mode !== 'browser' &&
+      (video.current?.webkitEnterFullscreen || document.fullscreenEnabled) ? systemFullscreen : undefined,
+    landscape: full && touchScreen(),
     gestures: {
       onPointerDown: down,
       onPointerMove: drag,
       onPointerCancel: up,
+      onLostPointerCapture: up,
       onPointerUp: up,
       onContextMenu: (e: { preventDefault: () => void }) => e.preventDefault(),
     },

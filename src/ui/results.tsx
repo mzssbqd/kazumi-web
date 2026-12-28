@@ -2,17 +2,27 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ChevronDown, ChevronLeft, ChevronRight, Clapperboard, Disc3, Play, Search, Star } from 'lucide-react'
 import { localSearch, normalize, type Show } from '../data/model.ts'
 import { useView } from '../data/navigation.ts'
-import { useData } from '../data/request.ts'
-import { extendSeries, searchHits, searchIntent, searchPageSize as limit, searchSeries, type SeriesEntry } from '../data/search.ts'
+import { request, useQuery } from '../data/request.ts'
+import {
+  extendSeries, firstSearchPage, localReleases, searchHits, searchIntent, searchPageSize as limit, searchSeries,
+  type SearchPage, type SeriesEntry,
+} from '../data/search.ts'
 import { useLibrary, usePrefs, watches } from '../data/store.ts'
 import { useCompactSearch } from './search.tsx'
 import { Cover, Empty, Favorite, href, Load, Poster, resumeLink } from './shared.tsx'
 
-type Page = { total: number; items: Show[] }
+type SearchQuery = { term: string; keyword: string; offset: number; query: Record<string, unknown> }
+async function fetchResults({ term, keyword, offset, query }: SearchQuery, signal: AbortSignal) {
+  const load = (q: string, signal: AbortSignal) => request<SearchPage>('search', { ...query, q, offset }, signal)
+  if (offset) return { keyword, page: await load(keyword, signal) }
+  return firstSearchPage(term, searchIntent(term), signal, load)
+}
+
 type Batch = { key: string; items: Show[]; offset: number; keyword: string }
 type Props = {
   term: string
   timeline?: Show[]
+  onSeries?: (entries: SeriesEntry[]) => void
   sort: string
   tags: string[]
   facets: Record<string, string>
@@ -139,13 +149,14 @@ function Timeline({ rows, current, select }: {
   )
 }
 
-function SeriesFeature({ entries, requested }: { entries: SeriesEntry[]; requested: number }) {
+function SeriesFeature({ entries, requested, preferred }: { entries: SeriesEntry[]; requested: number; preferred?: number }) {
   const [selected, select] = useView('selectedSeason', 0)
   const initial = useRef<number>(0)
   const current = entries.find(s => s.show.id === selected)
     ?? (requested ? entries.find(s => s.season === requested) : undefined)
     ?? entries.find(s => s.show.id === initial.current)
-    ?? entries.find(s => !s.format) ?? entries[0]
+    ?? entries.find(s => s.show.id === preferred && !s.format)
+    ?? entries.find(s => s.season === 1 && !s.format) ?? entries.find(s => !s.format) ?? entries[0]
   useLayoutEffect(() => { initial.current = current.show.id }, [current.show.id])
   const { show } = current
   const prefs = usePrefs()
@@ -204,7 +215,7 @@ function Cards({ rows }: { rows: ReturnType<typeof searchHits> }) {
   )
 }
 
-export default function Results({ term, timeline, sort, tags, facets, kind, setKind, setKinds }: Props) {
+export default function Results({ term, timeline, onSeries, sort, tags, facets, kind, setKind, setKinds }: Props) {
   const [batch, setBatch] = useView<Batch | null>('batch', null)
   const intent = useMemo(() => searchIntent(term), [term])
   const query = { tags, sort: ['new', 'old'].includes(sort) ? 'match' : sort, ...facets, limit }
@@ -212,21 +223,44 @@ export default function Results({ term, timeline, sort, tags, facets, kind, setK
   const current = batch?.key === key ? batch : null
   const offset = current?.offset ?? 0
   const keyword = current?.offset ? current.keyword : intent.keyword
-  const primary = useData<Page>('search', { ...query, q: keyword, offset })
-  // Only retry an expanded title when the first page contains no title match.
-  const retryTerm = !offset && keyword !== term && !!primary.data &&
-    !searchHits(primary.data.items, intent, sort).some(hit => hit.matches)
-  const original = useData<Page>('search', { ...query, q: term, offset: 0 }, retryTerm)
-  const result = retryTerm && (original.loading || original.error || original.data?.items.length) ? original : primary
+  const page = useQuery(fetchResults, { term, keyword, offset, query })
+  const result = { ...page, data: page.data?.page }
   const filtered = !!tags.length || Object.values(facets).some(Boolean)
-  const hits = useMemo(() => {
+  // Give a cached response one short frame window. A slow catalogue never
+  // blocks a verified local result, and filters never inherit preview rows.
+  const [delayed, setDelayed] = useState('')
+  const preview = !offset && !filtered && !!normalize(term)
+  useEffect(() => {
+    if (!preview || !result.loading) return
+    const timer = window.setTimeout(() => setDelayed(key), 90)
+    return () => window.clearTimeout(timer)
+  }, [key, preview, result.loading])
+  const { hits, local } = useMemo(() => {
     const items = [...(current?.items ?? []), ...(result.data?.items ?? [])]
-    // A local preview must not displace the server's ranked results or bypass its filters.
-    if (!items.length && normalize(term) && !filtered && !result.loading && (result.error || !result.data?.total))
-      items.push(...localSearch(intent.keyword))
-    return searchHits(items, intent, sort)
-  }, [current, result.data, result.error, result.loading, filtered, intent, sort, term])
+    const live = searchHits(items, intent, sort)
+    if (!preview || (items.length && !intent.id) || (result.loading && delayed !== key))
+      return { hits: live, local: false }
+    const available = localReleases(intent)
+    if (!available.length && !items.length) available.push(...localSearch(intent.keyword))
+    const ids = new Set(items.map(show => show.id))
+    // An online first page can contain several matches but omit whole arcs.
+    // Keep indexed entries when the two sources share a verified subject.
+    // A different adaptation with its own IDs must keep its own timeline.
+    if (items.length && !available.some(show => ids.has(show.id)) &&
+        !(intent.fragment && live.filter(h => h.matches).length < 2))
+      return { hits: live, local: false }
+    // Preserve an already visible preview. On a fast response, leave
+    // specials and movies to pagination when there are multiple live hits.
+    const extraMain = delayed !== key && items.length && live.filter(h => h.matches).length >= 2
+      ? new Set(searchSeries(searchHits(available, intent, 'match'), intent)
+          .filter(e => !e.format).map(e => e.show.id)) : undefined
+    const extras = available.filter(s => !ids.has(s.id) && (!extraMain || extraMain.has(s.id)))
+    if (!extras.length) return { hits: live, local: false }
+    return { hits: searchHits([...items, ...extras], intent, sort), local: true }
+  }, [current, result.data, result.loading, preview, delayed, key, intent, sort])
   const ordinary = useMemo(() => searchSeries(hits, intent), [hits, intent])
+  useEffect(() => { if (onSeries && !filtered && ordinary.length) onSeries(ordinary) },
+    [onSeries, filtered, ordinary])
   // Remote filters apply to the search page only. Never inject unfiltered AI results into them.
   const family = useMemo(() => filtered ? ordinary : extendSeries(ordinary, hits, intent, timeline),
     [filtered, ordinary, hits, intent, timeline])
@@ -245,12 +279,11 @@ export default function Results({ term, timeline, sort, tags, facets, kind, setK
   const collapsed = !current && (featured || matches.length > 0) && others.length > 0 && !result.error
   const shown = collapsed ? matches : [...matches, ...others]
   const hasResults = featured || !!shown.length
-  const local = !offset && !result.loading && !result.data?.total && hits.length > 0
   const more = collapsed || (!!result.data && offset + limit < result.data.total)
   function loadMore() {
     setBatch({
       key,
-      keyword: result === original ? term : keyword,
+      keyword: page.data?.keyword ?? keyword,
       items: collapsed ? [] : hits.map(r => r.show),
       offset: collapsed ? 0 : offset + limit,
     })
@@ -264,12 +297,13 @@ export default function Results({ term, timeline, sort, tags, facets, kind, setK
         </div>
       )}
       {added && <p className="hint">AI 整理 · 按首播日期排列</p>}
-      {featured && <SeriesFeature entries={series} requested={intent.season} />}
-      {local && !added && <p className="hint">本地片单</p>}
+      {featured && <SeriesFeature entries={series} requested={intent.season} preferred={intent.id} />}
+      {local && !added && <p className="hint" role="status">{result.loading
+        ? '已从本地片库找到结果，正在更新在线资料…' : '已显示本地片库收录的作品'}</p>}
       {intent.season > 0 && ![...series, ...shown].some(r => r.season === intent.season) && !result.loading && !result.error && hasResults &&
         <p className="hint">当前结果未确认第 {intent.season} 季，以下是其他候选作品。</p>}
       <Cards rows={shown} />
-      <Load {...result}>
+      <Load {...result} loading={result.loading && !local}>
         {!hasResults && <Empty title={kind ? '当前结果没有这种类型' : '没有找到番剧'}>
           {kind ? <button className="link" onClick={() => setKind('')}>查看全部类型</button> : '试试其他片名或移除筛选条件'}
         </Empty>}

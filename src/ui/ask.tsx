@@ -1,5 +1,7 @@
 import { useContext, useEffect, useRef, useState } from 'react'
 import { ArrowUp, ChevronDown, ChevronRight, MessageCirclePlus, Play, Sparkles, Square, Star, X } from 'lucide-react'
+import type { SeriesEntry } from '../data/search.ts'
+import { continuationReply, withTimeline } from '../data/continuation.ts'
 import type { Answer } from '../../server/ask/answer.ts'
 import type { Series } from '../../server/ask/series.ts'
 import type { Show } from '../data/model.ts'
@@ -18,11 +20,40 @@ const examples = [
   '《摇曳露营》还有下一季吗？',
 ]
 type Exchange = { question: string; answer: Answer }
+// A search and its AI answer arrive independently. Use only matching
+// catalogue IDs, and keep the next turn consistent with the visible answer.
+function reconcile(answer: Answer, entries: SeriesEntry[]): Answer {
+  if (!entries.length) return answer
+  if (answer.followUp) {
+    const facts = withTimeline(answer.followUp, entries)
+    if (facts === answer.followUp) return answer
+    const day = new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10)
+    const reply = continuationReply(facts, day)
+    const items = facts.next.map((s, i) => {
+      const show = entries.find(e => e.show.id === s.id)?.show ?? answer.items.find(r => r.show.id === s.id)?.show
+      return show && { show, source: show, evidence: 'E' + (i + 1) }
+    }).filter(s => !!s)
+    return { ...answer, reply, items: items.length ? items : answer.items, followUp: facts }
+  }
+  const first = answer.items[0]?.show
+  if (!first || answer.items.length !== 1 || answer.query?.season || answer.display === 'text' ||
+      !answer.offline || !entries.some(e => e.show.id === first.id && e.season === 1)) return answer
+  const main = entries.filter(e => e.season && !e.format).map(({ show, season }) => ({ show, season }))
+  const previous = answer.series?.main ?? []
+  if (main.length < 2 || previous.some(e => !main.some(r => r.show.id === e.show.id))) return answer
+  const seasonCount = new Set(main.map(e => e.season)).size
+  const named = answer.series?.seasonCount === 0 && previous.length > 1
+  const series = { ...answer.series, main, seasonCount: named ? 0 : seasonCount, partial: true, extras: answer.series?.extras ?? [] }
+  const reply = !named && previous.length < main.length
+    ? '查到《' + first.title + '》的 ' + seasonCount + ' 季，可以从第一季开始看。' : answer.reply
+  return { ...answer, series, reply }
+}
+
 function historyOf(turns: Exchange[]): Turn[] {
   const day = new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10)
   return turns.slice(-3).map(({ question, answer }) => {
     // After a series overview, “next season” refers to the latest season that has started.
-    const latest = !answer.query?.season && answer.series?.main.findLast(r => r.show.date && r.show.date <= day)
+    const latest = !answer.query?.season && !!answer.series?.seasonCount && answer.series?.main.findLast(r => r.show.date && r.show.date <= day)
     return {
       question, reply: answer.reply,
       items: (latest ? [latest] : answer.items).map(({ show }) => ({ id: show.id, title: show.title.slice(0, 128) })),
@@ -151,12 +182,15 @@ async function readTimeline(body: ReadableStream<Uint8Array>, receive: (event: T
   }
 }
 
-export default function Ask({ term, onTimeline }: { term?: string; onTimeline?: (shows: Show[]) => void }) {
+export default function Ask({ term, onTimeline, entries = [] }: {
+  term?: string; onTimeline?: (shows: Show[]) => void; entries?: SeriesEntry[]
+}) {
   const mode = useContext(SearchMode)
   const key = useData<{ configured: boolean }>('ask', { op: 'status' }, true, 6000)
   const ready = key.data?.configured
-  const [turns, save] = useView<Exchange[]>('ask-turns', [])
-  const initial = turns[0]
+  const [history, save] = useView<Exchange[]>('ask-turns', [])
+  const turns = history.map(turn => ({ question: turn.question, answer: reconcile(turn.answer, entries) }))
+  const initial = history[0]
   useEffect(() => {
     if (ready && initial?.question === term && initial?.answer.timeline) onTimeline?.(initial.answer.timeline)
   }, [ready, term, initial, onTimeline])

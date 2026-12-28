@@ -92,6 +92,12 @@ export async function request<T>(action: string, payload: unknown = {}, signal?:
   }
 }
 export function useData<T>(action: string, payload: unknown = {}, enabled = true, timeoutMs = 0) {
+  return useQuery<unknown, T>(action, payload, enabled, timeoutMs)
+}
+export function useQuery<P, T>(
+  action: string | ((params: P, signal: AbortSignal) => Promise<T>),
+  payload: P, enabled = true, timeoutMs = 0,
+) {
   const key = JSON.stringify(payload)
   const [refresh, setRefresh] = useState(0)
   const [state, set] = useState<{ key?: string; data?: T; error?: string }>({})
@@ -103,7 +109,9 @@ export function useData<T>(action: string, payload: unknown = {}, enabled = true
       ac.abort()
       set({ key, error: '读取资料超时，请检查网络后重试' })
     }, timeoutMs) : undefined
-    request<T>(action, JSON.parse(key), ac.signal).then(
+    const params = JSON.parse(key)
+    const result = typeof action === 'string' ? request<T>(action, params, ac.signal) : action(params, ac.signal)
+    result.then(
       (data) => {
         if (!ac.signal.aborted) set({ key, data })
       },

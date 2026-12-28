@@ -1,0 +1,10 @@
+# Opt in with -f compose.server.yaml -f compose.go.yaml, before optional compose.admin.yaml and compose.ai.yaml.
+services:
+  web:
+    image: gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab
+    entrypoint: ["/app/kazumi"]
+    command: ["--login"]
+    environment:
+      GOMEMLIMIT: 160MiB
+    healthcheck:
+      test: ["CMD", "/app/kazumi", "--healthcheck"]

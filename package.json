@@ -2,7 +2,7 @@
   "name": "fanying",
   "private": true,
   "type": "module",
-  "version": "0.5.0",
+  "version": "1.0.0",
   "engines": {
     "node": ">=24"
   },
@@ -19,7 +19,16 @@
     "build:server": "npm run check && node scripts/build-server.mjs",
     "test:failover": "vite build --mode cloud --outDir .local/failover && node test/failover.browser.mjs",
     "test:resources": "vite build --mode cloud --outDir .local/player-resources && node test/player-resources.browser.mjs",
-    "test:login": "node test/login-browser.mjs"
+    "test:login": "node test/login-browser.mjs",
+    "go:build": "npm run build && node scripts/build-go.mjs",
+    "go:start": "node scripts/build-go.mjs --start",
+    "go:server": "npm run check && node scripts/build-go.mjs --server",
+    "go:test": "go test ./...",
+    "go:browser": "node test/go-browser.mjs",
+    "go:members": "node test/go-members.mjs",
+    "go:live": "node test/go-live.mjs",
+    "go:parity": "node test/go-parity.mjs",
+    "go:bench": "node test/go-parity.mjs --bench"
   },
   "dependencies": {
     "@ai-sdk/deepseek": "^3.0.102",

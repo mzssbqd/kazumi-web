@@ -406,7 +406,9 @@ try {
       await playing('ep-0.mp4')
       const video = page.locator('video')
       const original = await video.elementHandle()
-      const field = page.getByLabel('写一条仅自己可见的弹幕')
+      await page.locator('.dan-options').click()
+      await button('写弹幕').click()
+      const field = page.getByLabel('弹幕内容')
       await field.fill('模拟私密弹幕')
       await page.waitForFunction(() => document.querySelector('video').paused)
       await field.press('Enter')
@@ -418,6 +420,7 @@ try {
       await button('宽屏模式').click()
       assert((await video.boundingBox()).width > before.width)
       await button('退出宽屏').click()
+      await button('播放器菜单').click()
       await button('关灯').click()
       await button('开灯').click()
       assert(await original.evaluate(v => v.isConnected && v.paused && Math.abs(v.currentTime - 7) < 0.1))
@@ -434,6 +437,8 @@ try {
       for (const width of [320, 390, 768, 960, 1024, 1440]) {
         await page.setViewportSize({ width, height: 800 })
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width)
+        assert(await page.locator('.source-scroll').evaluate(el => el.scrollWidth === el.clientWidth))
+        assert(await button('全屏').evaluate(el => el.getBoundingClientRect().right <= innerWidth))
         assert.equal(await button('宽屏模式').isVisible(), width > 960)
       }
       await page.setViewportSize({ width: 390, height: 844 })
@@ -442,6 +447,65 @@ try {
       await playing('ep-1.mp4')
       assert.equal(await page.locator('.panel-sheet').count(), 0)
     }, { danmakuOffset: 2 })
+
+  await scenario('手机横屏选集可分段跳转和定位，保留完整标签，切集后保持横屏',
+    [Array.from({ length: 72 }, (_, i) => 'ep-' + i + '.mp4')], async ({ page, playing }) => {
+      const button = name => page.getByRole('button', { name, exact: true })
+      await playing('ep-0.mp4')
+      await page.locator('.stage video').evaluate(v => v.pause())
+      await button('全屏').tap()
+      await button('打开选集面板').tap()
+      const dialog = page.getByRole('dialog', { name: '选集' })
+      const list = dialog.locator('.chapter-list')
+      await dialog.getByRole('combobox', { name: '分段定位' }).tap()
+      await page.getByRole('option', { name: '51–72' }).tap()
+      await page.waitForFunction(() => document.querySelector('dialog .chapter-list').scrollTop > 0)
+      await button('定位当前集').tap()
+      await page.waitForFunction(() => document.querySelector('dialog .chapter-list').scrollTop === 0)
+      await button('按降序排列').tap()
+      await page.waitForFunction(() => document.querySelector('dialog .chapter-list').scrollTop > 0)
+      const second = list.getByRole('button', { name: '第2集', exact: true })
+      assert.equal(await second.innerText(), '2')
+      await second.tap()
+      await playing('ep-1.mp4')
+      assert(await page.locator('.stage.theater').isVisible())
+      await button('退出全屏').tap()
+      assert.equal(await page.locator('.watch-episode').innerText(), '第2集')
+    }, { touchFixture: true, danmakuFixture: false })
+
+  await scenario('全屏倍速面板停留超过控件隐藏时间，轻点一次即可退出全屏',
+    ['first.mp4'], async ({ page, playing }) => {
+      const button = name => page.getByRole('button', { name, exact: true })
+      await playing('first.mp4')
+      await button('全屏').tap()
+      await button('倍速').tap()
+      await page.getByRole('slider', { name: '播放速度' }).waitFor()
+      await page.clock.fastForward(4500)
+      await button('退出全屏').tap()
+      await page.locator('.theater').waitFor({ state: 'detached' })
+      assert.equal(await page.locator('.speed-panel').count(), 0)
+      await playing('first.mp4')
+    }, { touchFixture: true, controls: 3, danmakuFixture: false })
+
+  await scenario('手机全屏失败后可直接另选剧集，加载新集时也能退出',
+    [['first.mp4', 'bad.mp4', 'hold']], async ({ page, playing, waitForHold, release }) => {
+      const button = name => page.getByRole('button', { name, exact: true })
+      await playing('first.mp4')
+      await button('全屏').tap()
+      await button('打开选集面板').tap()
+      await button('第2集').tap()
+      await page.locator('.theater .stage-error').waitFor()
+      assert(await button('退出全屏').isVisible())
+      await button('打开选集面板').tap()
+      await button('第3集').tap()
+      await waitForHold()
+      await page.locator('.theater .stage-busy').waitFor()
+      await button('退出全屏').tap()
+      await page.locator('.theater').waitFor({ state: 'detached' })
+      release()
+      await playing('late.mp4')
+      assert.equal(await page.locator('.watch-episode').innerText(), '第3集')
+    }, { touchFixture: true, danmakuFixture: false })
 
   await scenario('直连预览请求被拒绝时保留时间、提示不可用且正常播放',
     [['allow.mp4', 'deny.mp4']], async ({ page, playing }) => {

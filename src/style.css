@@ -281,7 +281,7 @@ a:is(.link, .subtle) {
   text-decoration: underline;
   text-underline-offset: 0.2em;
 }
-button:is(.subtle, .link, .dan-options, .via:where(:enabled)),
+button:is(.subtle, .link),
 .line-list .shelf-tag,
 label.link,
 .search-history button,
@@ -303,13 +303,13 @@ button.subtle,
   color: var(--ink);
 }
 @media (hover: hover) {
-  :is(button.subtle, button.link, label.link, .shelf-tag, .dan-options, .via,
+  :is(button.subtle, button.link, label.link, .shelf-tag,
     .search-history button, .paginator button:not(.icon), .choices > :is(a, button, .file)):hover:not(:disabled) {
     color: var(--accent-text);
     background: var(--accent-soft);
   }
 }
-:is(button.subtle, button.link, label.link, .shelf-tag, .dan-options, .via,
+:is(button.subtle, button.link, label.link, .shelf-tag,
   .search-history button, .paginator button:not(.icon)):active:not(:disabled) {
   color: var(--accent-text);
   border-color: currentColor;

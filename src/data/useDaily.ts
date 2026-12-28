@@ -108,10 +108,11 @@ export function useDaily() {
       for (const slide of prepared.slides) if (eligible(lib, slide.show.id)) ready.set(slide.show.id, slide)
     }
     const fill = async () => {
-      for (let attempt = 0; attempt < 3; attempt++) {
+      // A stalled artwork host must not cost another full timeout on each retry.
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(4500)])
+      for (let attempt = 0; attempt < 3 && !signal.aborted; attempt++) {
         const picks = lineup(day, data || [], lib, privateMode, last, failed)
         if (!picks.length) break
-        const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(4500)])
         await Promise.all(picks.map(async f => {
           if (ready.get(f.show.id)?.image === f.image) return
           const slide = await prepare(f, signal)

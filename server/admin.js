@@ -115,7 +115,7 @@ function monitor() {
   const h = data.health, t = today()
   const gauge = (label,used,max) => `<div><div class="row"><strong>${label}</strong><small>${bytes(used)} / ${bytes(max)}</small></div><progress aria-label="${label}" value="${used}" max="${max}"></progress></div>`
   return `<div class="cards">${card('网页进程 CPU',h.cpu+'%','单核为 100%','pulse')}
-    ${card('进程常驻内存',bytes(h.rss),'Node.js '+escapeHTML(h.node),'monitor')}
+    ${card('进程常驻内存',bytes(h.rss),escapeHTML(h.runtime || 'Node.js '+h.node),'monitor')}
     ${card('资料盘可用',bytes(h.available),'总容量 '+bytes(h.disk),'download')}
     ${card('今日服务错误',fmt(t.faults),fmt(t.requests)+' 次网页请求','stats')}</div>
     <div class="grid">${section('资源占用',item('服务运行时间',duration(h.uptime))+item('主机 CPU',h.hostCpu+'%','两次采样之间的使用率')+item('主机平均负载',h.load.map(n=>n.toFixed(2)).join(' / '),'1、5、15 分钟 · '+h.cores+' 个逻辑核心')+

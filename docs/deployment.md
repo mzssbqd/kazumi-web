@@ -17,7 +17,7 @@ cp -n .env.example .env
 | 变量 | 填写内容 |
 | --- | --- |
 | `KAZUMI_PUBLIC_ORIGIN` | 对外 HTTPS 地址，如 `https://player.example.org`，不带路径 |
-| `KAZUMI_RELEASE` | 构建目录的宿主机绝对路径，内部应直接包含 `dist/` 和 `server/` |
+| `KAZUMI_RELEASE` | 构建目录的宿主机绝对路径，包含 `dist/`、`ai/`，以及 Node.js 版的 `server/` 或 Go 版的 `kazumi` |
 | `KAZUMI_RUN_DIR` | 应用和 Caddy 共用的私有套接字目录 |
 | `KAZUMI_PROFILE_DIR` | 独立的持久化资料目录，放在构建目录之外 |
 
@@ -44,6 +44,31 @@ docker compose -f compose.server.yaml up -d --wait web
 ```
 
 用无痕窗口打开站点，确认匿名访问首页会进入登录页，未登录请求 `/api/profile` 返回 401。登录后收藏一部作品，在另一台设备用同一账号确认同步。退出后再换账号检查资料隔离。
+
+## 使用 Go 后端
+
+Go 和 Node.js 共用网关、账号数据库、片单和备份格式。切换会使当前登录会话失效。已有站点请先备份资料目录、网关账号文件、`.env` 和 AI 加密密钥，保留旧构建与原 Compose 文件。避免两个实例同时写入同一份资料。
+
+在构建机安装 Node.js 24 和 Go 1.25 或更高版本。下例生成 Linux x86-64 包，ARM64 主机将 `amd64` 换成 `arm64`。
+
+```sh
+npm ci
+GOOS=linux GOARCH=amd64 npm run go:server
+```
+
+将输出的整个目录复制到服务器，保留 `kazumi` 的执行权限。将 [compose.go.yaml](../compose.go.yaml) 放到基础配置旁，把 `KAZUMI_RELEASE` 指向新目录。Caddy 网关按上节配置。下面的第一条命令适用于只运行网页服务的站点。已有管理后台或 AI 时，保留对应的配置文件和环境变量。
+
+```sh
+# 基础站点
+docker compose -f compose.server.yaml -f compose.go.yaml up -d --wait web
+
+# 同时启用 SSH 管理和 AI 找番
+docker compose -f compose.server.yaml -f compose.go.yaml -f compose.admin.yaml -f compose.ai.yaml up -d --wait web ask
+```
+
+只启用其中一项时，省去另一项的配置文件。没有 AI 时也去掉最后的 `ask` 服务名。下文给出的命令采用 Node.js，在 Go 站点上需在 `-f compose.server.yaml` 后保留 `-f compose.go.yaml`。AI 模型调用始终由独立的 Node.js 容器处理。
+
+启动后确认登录、收藏同步、播放和退出都正常。需要回退时停止新容器，恢复上一版 `KAZUMI_RELEASE` 及配套 Compose 文件组合，再启动原服务。已经产生新进度时，保留当前资料，先检查兼容性，避免用旧备份覆盖新数据。
 
 ## 可选的 SSH 账号后台
 

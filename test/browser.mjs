@@ -11,6 +11,7 @@ import {
   rmSync,
 } from 'node:fs'
 import { resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { execFileSync } from 'node:child_process'
 import { once } from 'node:events'
 import { build } from 'vite'
@@ -36,6 +37,7 @@ const origin = async (server) => {
 }
 const site = makeServer()
 const app = await origin(site)
+let backend
 const control = createServer((req, res) => {
   if (req.url === '/no-access.m3u8') {
     res.writeHead(200, { 'Content-Type': 'application/vnd.apple.mpegurl' })
@@ -167,10 +169,11 @@ function fakeDAV(data) {
   }
 }
 let dailyFixture
+let titleFixture
 const [serve] = site.listeners('request')
 site.removeListener('request', serve)
 site.on('request', async (req, res) => {
-  if (!req.url.startsWith('/api/')) return serve(req, res)
+  if (!req.url.startsWith('/api/')) return (backend?.serve ?? serve)(req, res)
   const action = req.url.slice(5)
   apiRequests.push(action)
   let raw = ''
@@ -182,6 +185,10 @@ site.on('request', async (req, res) => {
     throw error
   }
   const data = JSON.parse(raw)
+  if (action === 'search' && titleFixture) {
+    res.setHeader('Content-Type', 'application/json')
+    return titleFixture(data, res)
+  }
   if (action === 'ask' && data.op) {
     if (data.op === 'test') {
       assert.equal(data.baseURL, 'https://models.example.org/v1')
@@ -313,6 +320,7 @@ async function localVideo(t) {
 }
 async function room(t, nick) {
   const { page } = t
+  await button(page, '播放器菜单').click()
   await button(page, '一起看').click()
   await page.getByLabel('昵称').fill(nick)
   await page.getByLabel('房间名').fill('测试房间')
@@ -373,6 +381,7 @@ async function testRoom(a, b) {
   assert(!(await b.page.locator('video').evaluate((v) => v.paused)))
   await b.page.evaluate(() => document.querySelector('video').pause())
   await a.page.waitForFunction(() => document.querySelector('video').paused)
+  await button(a.page, '播放器菜单').click()
   await button(a.page, '一起看').click()
   assert(!(await a.page.locator('.party-log').innerText()).includes('仅乙可见'))
   assert((await a.page.locator('.party-log').innerText()).includes('一起看弹幕'))
@@ -403,7 +412,8 @@ async function testDaily({ page, go }) {
     const rows = Array.from({ length: 14 }, (_, i) => ({
       show: { id: 880000 + i, date: '2026-05-01', title: '测试每日精选的长标题和手机布局第' + i + '部',
         original: '', cover: '', kind: 'TV', eps: 12, score: 8.1, tags: ['机战'], summary: '这是一段剧情简介。'.repeat(30) },
-      image: banner, section: ['当季焦点', '近期佳作', '经典必看', '猜你喜欢', '遗珠推荐'][i % 5],
+      image: body.day !== requests[0] && i % 5 === 2 ? '/stalled-daily-' + i + '.png' : banner,
+      section: ['当季焦点', '近期佳作', '经典必看', '猜你喜欢', '遗珠推荐'][i % 5],
     }))
     return rows
   }
@@ -422,12 +432,28 @@ async function testDaily({ page, go }) {
   await page.reload({ waitUntil: 'domcontentloaded' })
   await page.locator('.lead h1.long').waitFor()
   assert.deepEqual(await selected(), ids)
+  // Simulate a hanging image before the browser cache or the service worker can supply it.
+  await page.evaluate(() => {
+    window.stalledBanners = 0
+    window.Image = class extends Image {
+      get src() { return super.src }
+      set src(value) {
+        if (value.startsWith('/stalled-daily-')) window.stalledBanners++
+        else super.src = value
+      }
+    }
+  })
   await page.clock.fastForward(60000)
-  await page.waitForFunction(prev => !prev.includes(document.querySelector('.marks button')?.getAttribute('aria-label')), ids)
+  await page.waitForFunction(prev => {
+    const first = document.querySelector('.marks button')?.getAttribute('aria-label')
+    return first && !prev.includes(first)
+  }, ids, { timeout: 8000 })
+  assert.equal(await page.evaluate(() => window.stalledBanners), 1)
+  assert.equal(new Set(await selected()).size, 5)
+  dailyFixture = undefined
   assert.equal(requests.at(-1), Math.floor((midnight + 8 * 3600000) / day))
   assert.equal(requests.at(-1) - requests[0], 1)
-  dailyFixture = undefined
-  await status('每日精选 · 长标题、播放入口、刷新和北京时间跨天')
+  await status('每日精选 · 长标题、播放入口、刷新与横图无响应时按北京时间换日')
 }
 
 async function testLayout(t) {
@@ -726,6 +752,202 @@ async function testProgressiveTimeline({ page, go }) {
     enableAsk = hasKey = false
   }
 }
+async function testSlowSearch({ page, go }) {
+  const calls = []
+  let mode = 'slow'
+  let release
+  const hold = new Promise(resolve => { release = resolve })
+  titleFixture = async (params, res) => {
+    calls.push(params)
+    const expanded = params.q !== 'ジョジョの奇妙な冒険'
+    const fail = () => res.writeHead(502).end(JSON.stringify({ error: '测试资料源超时' }))
+    if (mode === 'failure') return fail()
+    if (mode === 'partial')
+      return res.end(JSON.stringify({ total: 21, items: [
+        { ...first, id: 43558, title: 'JOJO的奇妙冒险', date: '2012-10-06' },
+        { ...second, id: 85631, title: 'JOJO的奇妙冒险 星尘斗士', date: '2014-04-05' },
+      ] }))
+    if (mode === 'single')
+      return res.end(JSON.stringify({ total: 1, items: [{ ...first, id: 43558, title: 'JOJO的奇妙冒险' }] }))
+    if (expanded && !params.offset && mode === 'slow') {
+      await hold
+      if (!res.destroyed) res.end(JSON.stringify({ total: 1, items: [subject] }))
+      return
+    }
+    if (expanded && mode === 'recover') return fail()
+    const data = searchFixture({ ...params, q: 'jojo' })
+    if (params.offset) return res.end(JSON.stringify({ total: 21, items: [subject] }))
+    return res.end(JSON.stringify({ ...data, total: 21 }))
+  }
+  try {
+    const path = 'search?q=' + encodeURIComponent('ジョジョの奇妙な冒険')
+    await go(path)
+    const feature = page.locator('.series-feature')
+    const links = feature.locator('.season-links button')
+    await page.getByText(/已从本地片库找到结果/).waitFor()
+    await links.filter({ hasText: '黄金之风' }).first().waitFor({ state: 'attached' })
+    await page.locator('.series-art[href="#/show/990100"]').waitFor()
+    assert.equal(await links.count(), 9)
+    assert.equal(calls.length, 2)
+    assert.equal(calls[1].q, 'ジョジョの奇妙な冒険')
+    assert.deepEqual({ ...calls[0], q: calls[1].q }, calls[1])
+    await links.nth(1).click()
+    release()
+    await button(page, '加载更多').click()
+    await page.locator('.search-page .poster a[href="#/show/311"]').waitFor()
+    assert.equal(calls.at(-1).q, 'ジョジョの奇妙な冒険')
+    assert.equal(calls.at(-1).offset, 20)
+    assert.equal(await links.count(), 9)
+    assert.equal(await links.nth(1).getAttribute('aria-pressed'), 'true')
+    mode = 'failure'
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    const local = page.getByText('已显示本地片库收录的作品')
+    await local.waitFor()
+    const gold = links.filter({ hasText: '黄金之风' })
+    await gold.click()
+    assert.equal(await feature.locator('.series-art').getAttribute('href'), '#/show/235128')
+    assert.match(await feature.innerText(), /石之海/)
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), page.viewportSize().width)
+    mode = 'recover'
+    await button(page, '重试').click()
+    await page.locator('.series-art[href="#/show/990100"]').waitFor()
+    assert.equal(await links.count(), 9)
+    assert.equal(await local.count(), 0)
+    mode = 'single'
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await local.waitFor()
+    await gold.waitFor({ state: 'attached' })
+    assert.equal(await links.filter({ hasText: '第 1 季' }).count(), 1)
+    assert.equal(await page.locator('.series-art[href="#/show/43558"]').count(), 1)
+    mode = 'partial'
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await links.filter({ hasText: '星尘斗士' }).first().waitFor({ state: 'attached' })
+    await gold.waitFor({ state: 'attached', timeout: 1800 })
+    assert.equal(await links.filter({ hasText: '黄金之风' }).count(), 1)
+    assert.equal(await page.locator('.search-page .poster a[href="#/show/43558"]').count(), 0)
+    await status('慢查询按原词补查，后续翻页沿用命中词；双失败显示本地篇章，重试后恢复时间轴')
+  } finally {
+    titleFixture = undefined
+    release()
+  }
+}
+
+async function testLocalSeries({ page, go }) {
+  const pending = Promise.withResolvers()
+  const calls = []
+  const root = '欢迎来到实力至上主义的教室'
+  const ids = [214272, 371546, 373266, 510710, 663369]
+  const items = ids.map((id, i) => ({ ...first, id, original: root, eps: i === 4 ? 0 : 12, title: root + ['', ' 第二季', ' 第三季', ' 第四季', ' 第五季'][i],
+    date: ['2017-07-12', '2022-07-04', '2024-01-03', '2026-04-01', ''][i] }))
+  const wrong = { ...film, title: '欢迎来到宇宙SHOW' }
+  titleFixture = async (query, res) => {
+    calls.push(query)
+    if (query.q?.replace('的教室', '教室') === root.replace('的教室', '教室') && !query.year) {
+      await pending.promise
+      if (!res.destroyed) res.end(JSON.stringify({ total: 6, items: [...items, wrong] }))
+    } else res.end(JSON.stringify({ total: 0, items: [] }))
+  }
+  const links = page.locator('.series-feature .season-links button')
+  const field = page.locator('#query')
+  const selected = page.locator('.series-art')
+  const search = async query => { await field.fill(query); await field.press('Enter') }
+  try {
+    await go('search')
+    await search('欢迎来到实力主义')
+    await links.nth(3).waitFor()
+    assert.equal(calls.find(c => c.q)?.q.replace('的教室', '教室'), root.replace('的教室', '教室'))
+    assert.equal(await links.count(), 4)
+    await links.nth(2).click()
+    assert.equal(await selected.getAttribute('href'), '#/show/373266')
+    pending.resolve()
+    await links.nth(4).waitFor()
+    assert.equal(await selected.getAttribute('href'), '#/show/373266')
+    assert.equal(await page.locator('.search-page .poster').count(), 0)
+    await links.nth(4).click()
+    assert.equal(await selected.getAttribute('href'), '#/show/663369')
+    assert.equal(await page.locator('.series-feature a[href^="#/play/"]').count(), 0)
+    await button(page, '加载更多').click()
+    await page.getByText(wrong.title, { exact: true }).first().waitFor()
+    titleFixture = (query, res) => res.end(JSON.stringify(query.year ? { total: 0, items: [] }
+      : { total: 2, items: items.slice(1, 3) }))
+    await search('欢迎来到实力 第四季')
+    await page.getByText('已显示本地片库收录的作品').waitFor()
+    assert.equal(await links.count(), 4)
+    assert.equal(await selected.getAttribute('href'), '#/show/510710')
+    titleFixture = (_query, res) => res.end(JSON.stringify({ total: 0, items: [] }))
+    await button(page, '筛选').click()
+    await pick(page, '年份', '2024')
+    await page.getByText('没有找到番剧', { exact: true }).waitFor()
+    assert.equal(await links.count(), 0)
+    for (const [query, id] of [['欢迎来到实力 第三季', 373266], ['高木同学 第二季', 271151],
+      ['我心里危险 第二季', 441795], ['摇曳露营 S2', 262897], ['进击的巨人 S2', 118335]]) {
+      await search(query)
+      await page.locator('.series-art[href="#/show/' + id + '"]').waitFor()
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), page.viewportSize().width)
+    }
+    // A partial first page must not displace a film already selected locally.
+    const filmPage = Promise.withResolvers()
+    titleFixture = async (_query, res) => {
+      await filmPage.promise
+      if (!res.destroyed) res.end(JSON.stringify({ total: 22, items: [first, second] }))
+    }
+    try {
+      await search('我内心的糟糕念头')
+      await page.getByText(/已从本地片库找到结果/).waitFor()
+      await links.filter({ hasText: '剧场版' }).first().click()
+      assert.equal(await selected.getAttribute('href'), '#/show/515869')
+      filmPage.resolve()
+      await page.getByText('已显示本地片库收录的作品').waitFor()
+      assert.equal(await selected.getAttribute('href'), '#/show/515869')
+    } finally {
+      filmPage.resolve()
+      titleFixture = (_query, res) => res.end(JSON.stringify({ total: 0, items: [] }))
+    }
+    await search('欢迎来到')
+    await page.locator('.search-page .poster').first().waitFor()
+    assert.equal(await links.count(), 0)
+    await status('短片名、漏字和多部番分季可直接切换，在线补全保留选择，泛词与筛选不混入其他季')
+  } finally {
+    pending.resolve()
+    titleFixture = undefined
+  }
+}
+
+async function testSequelEvidence({ page, go }) {
+  enableAsk = hasKey = true
+  const seen = []
+  const root = { ...first, id: 328609, title: '孤独摇滚！', date: '2022-10-09' }
+  const next = { ...root, id: 998999, title: root.title + ' 第二季', date: '', eps: 0 }
+  titleFixture = (_data, res) => res.end(JSON.stringify({ total: 2, items: [root, next] }))
+  timelineFixture = (body, res) => {
+    seen.push(body)
+    if (!body.history?.length) return res.end(JSON.stringify({
+      reply: '目前查到一季。', items: [{ show: root, source: root, evidence: 'E1' }], offline: true, query: { title: root.title },
+    }))
+    return res.end(JSON.stringify({ reply: '未查到下一季', items: [], display: 'text', offline: true,
+      followUp: { anchor: root, next: [], previous: false, related: [] } }))
+  }
+  try {
+    await go('search')
+    await page.getByRole('switch', { name: 'AI 检索' }).click()
+    await page.locator('#query').fill(root.title)
+    await page.locator('#query').press('Enter')
+    const panel = page.locator('.ask-inline')
+    await panel.locator('.ask-series').waitFor()
+    assert.equal(await panel.locator('.ask-installment').count(), 2)
+    await panel.getByRole('button', { name: '还有下一季吗？' }).click()
+    await panel.locator('.ask-reply').nth(1).getByText(/孤独摇滚！ 第二季.*日期/).waitFor()
+    assert.doesNotMatch(await panel.innerText(), /目前查到一季|未查到下一季/)
+    assert.equal(seen.length, 2)
+    assert.equal(seen[1].history[0].items[0].id, root.id)
+    assert.doesNotMatch(seen[1].history[0].reply, /目前查到一季/)
+    await status('普通搜索已核实但 AI 未取到的下一季同步到对话与后续问题，未定档作品不猜开播日期')
+  } finally {
+    titleFixture = timelineFixture = undefined
+    enableAsk = hasKey = false
+  }
+}
+
 async function testSearchResults({ page, go }) {
   searchRequests.length = 0
   const requests = searchRequests
@@ -1310,22 +1532,25 @@ async function testVideoFullscreen(t) {
   })
   const full = button(page, '全屏')
   await full.tap()
+  await page.locator('.theater[data-landscape]').waitFor()
+  assert.equal(await video.getAttribute('data-entered'), null)
+  await button(page, '退出全屏').tap()
+  await full.waitFor()
+  await button(page, '播放设置').tap()
+  await button(page, '系统全屏').tap()
   assert.equal(Number(await video.getAttribute('data-entered')), 4)
   assert.equal(await page.locator('.stage.theater').count(), 0)
   await video.dispatchEvent('webkitendfullscreen')
   await full.waitFor()
   await video.evaluate(v => { v.webkitSupportsFullscreen = false })
-  await full.tap()
-  await page.getByText('当前视频不支持系统全屏').waitFor()
-  assert.equal(await page.locator('.stage.theater').count(), 0)
   await button(page, '播放设置').tap()
-  await button(page, '网页横屏').tap()
-  await page.locator('.stage.theater:not(.visible)').waitFor()
-  await page.touchscreen.tap(40, 420)
-  await button(page, '退出全屏').tap()
+  await button(page, '系统全屏').tap()
+  await page.getByText('当前视频不支持系统全屏').waitFor()
+  await full.tap()
+  await page.keyboard.press('Escape')
   await full.waitFor()
   assert.equal(await video.evaluate(v => v.currentTime), 4)
-  await status('仅支持视频全屏时优先调用系统播放器，保留手动网页横屏和退出进度')
+  await status('仅支持视频全屏时默认网页横屏，系统播放器需主动选择，退出保留进度')
 }
 
 async function testMobileFullscreen(t) {
@@ -1333,21 +1558,35 @@ async function testMobileFullscreen(t) {
   await localVideo(t)
   await seek(page, 4)
   await addTracks(page)
-  // Leave the viewport vertical, as on a phone with rotation locked.
-  const native = await page.evaluate(() => {
-    window.orientationCalls = []
-    const v = document.querySelector('.stage > video')
-    Object.defineProperty(v, 'webkitEnterFullscreen', { value: undefined })
-    if (!document.fullscreenEnabled || !document.querySelector('.fullscreen-frame').requestFullscreen) return false
-    Object.defineProperties(screen.orientation, {
-      lock: { value: async mode => { window.orientationCalls.push(mode) } },
-      unlock: { value: () => window.orientationCalls.push('unlock') },
-    })
-    return true
+  const video = page.locator('.stage > video')
+  const original = await video.elementHandle()
+  const atFour = async () => assert(await original.evaluate(v =>
+    v.isConnected && v.paused && Math.abs(v.currentTime - 4) < .1))
+  const hidden = () => page.locator('.stage:not(.visible)').waitFor()
+  const slider = page.getByRole('slider', { name: '播放进度' })
+  const inline = await page.locator('.gesture-pad').boundingBox()
+  const tap = (x, y) => page.touchscreen.tap(inline.x + inline.width * x, inline.y + inline.height * y)
+  await tap(.14, .42)
+  await hidden()
+  // The first touch reveals controls. The new play button and rail must not receive its click.
+  await tap(.5, .5)
+  await slider.waitFor()
+  await atFour()
+  const rail = await slider.boundingBox()
+  await tap(.14, .42)
+  await hidden()
+  await page.touchscreen.tap(rail.x + rail.width * .8, rail.y + rail.height / 2)
+  await slider.waitFor()
+  await atFour()
+  await page.evaluate(() => {
+    window.nativeRequests = 0
+    Object.defineProperty(document, 'fullscreenEnabled', { value: true })
+    document.querySelector('.fullscreen-frame').requestFullscreen = async () => { window.nativeRequests++ }
   })
   await button(page, '全屏').tap()
   const stage = page.locator('.stage.theater')
   await stage.waitFor()
+  assert.equal(await page.evaluate(() => window.nativeRequests), 0)
   const landscape = () => page.waitForFunction(() => {
     const el = document.querySelector('.stage.theater')
     const box = el.getBoundingClientRect()
@@ -1355,17 +1594,9 @@ async function testMobileFullscreen(t) {
       Math.abs(box.height - innerHeight) < 2 && Math.abs(box.top) < 2 && Math.abs(box.left) < 2
   })
   await landscape()
-  const hidden = () => page.locator('.stage.theater:not(.visible)').waitFor()
-  const reveal = async () => {
-    await page.touchscreen.tap(40, 420)
-    await button(page, '退出全屏').waitFor()
-  }
-  await hidden()
-  await page.touchscreen.tap(195, 280)
-  await hidden()
-  await reveal()
+  const exit = button(page, '退出全屏')
+  await exit.waitFor()
   assert(await stage.evaluate(el => {
-    // In a portrait viewport the top edge of the rotated player is on the right.
     const box = selector => el.querySelector(selector).getBoundingClientRect()
     const barrage = box('.barrage')
     const curve = box('.dan-curve')
@@ -1373,12 +1604,13 @@ async function testMobileFullscreen(t) {
       barrage.left >= curve.right && box('.caption').left >= curve.right &&
       !box('.volume-slider').width
   }))
-  // Even a paused frame can be cleared. A compatibility mousemove must not undo the tap.
   await page.touchscreen.tap(195, 220)
   await stage.dispatchEvent('mousemove')
   await hidden()
-  await reveal()
-  const bar = await stage.getByRole('slider', { name: '播放进度' }).boundingBox()
+  await page.touchscreen.tap(195, 420)
+  await exit.waitFor()
+  await atFour()
+  const bar = await slider.boundingBox()
   assert(bar.height > bar.width)
   await page.touchscreen.tap(bar.x + bar.width / 2, bar.y + bar.height * .75)
   await page.waitForFunction(() => {
@@ -1389,46 +1621,120 @@ async function testMobileFullscreen(t) {
   await page.touchscreen.tap(195, 700)
   await page.touchscreen.tap(195, 700)
   await page.waitForFunction(() => Math.abs(document.querySelector('video').currentTime - 14) < .3)
-  await hidden()
-  await reveal()
+  await page.touchscreen.tap(195, 120)
+  await page.touchscreen.tap(195, 120)
+  await atFour()
   await button(page, '倍速').tap()
   const speed = stage.getByRole('slider', { name: '播放速度' })
-  const slider = await speed.boundingBox()
-  assert(slider.height > slider.width && slider.y + slider.height <= 844 && slider.x > 0)
+  const track = await speed.boundingBox()
+  assert(track.height > track.width && track.y + track.height <= 844 && track.x > 0)
+  const setRate = async (fraction, value) => {
+    await page.touchscreen.tap(track.x + track.width / 2, track.y + 12 + (track.height - 24) * fraction)
+    await page.waitForFunction(n => document.querySelector('.stage video').playbackRate === n, value)
+  }
+  await setRate(7 / 15, 2)
+  await setRate(3 / 15, 1)
   await button(page, '播放设置').tap()
   const settings = page.getByRole('dialog', { name: '播放设置' })
   await settings.waitFor()
   assert.equal(await settings.evaluate(el => getComputedStyle(el).rotate), '90deg')
   await button(settings, '关闭').tap()
-  if (native) {
-    await button(page, '退出全屏').tap()
-    await stage.waitFor({ state: 'detached' })
-    assert.deepEqual(await page.evaluate(() => window.orientationCalls), ['landscape', 'unlock'])
-    // Chromium cannot resize its native fullscreen window. Also exercise the CSS-only path.
-    await page.evaluate(() => Object.defineProperty(document, 'fullscreenEnabled', { value: false }))
-    await button(page, '全屏').tap()
-    await stage.waitFor()
-    await landscape()
-    await hidden()
-  }
   await page.setViewportSize({ width: 844, height: 390 })
   await landscape()
   assert.equal(await stage.evaluate(el => getComputedStyle(el).transform), 'none')
-  await page.locator('video').evaluate(v => v.play())
+  await video.evaluate(v => v.play())
   await hidden()
-  await page.touchscreen.tap(420, 350)
+  await page.touchscreen.tap(420, 195)
   await button(page, '暂停播放').waitFor()
   assert.equal(await stage.locator('.transport').isVisible(), false)
-  await page.touchscreen.tap(420, 195)
+  await page.touchscreen.tap(420, 115)
   await hidden()
-  assert(await page.locator('video').evaluate(v => !v.paused))
+  assert(await video.evaluate(v => !v.paused))
   await page.setViewportSize({ width: 390, height: 844 })
   await landscape()
-  await reveal()
-  await button(page, '退出全屏').tap()
+  await page.touchscreen.tap(195, 420)
+  await exit.tap()
   await stage.waitFor({ state: 'detached' })
+  assert(await original.evaluate(v => v.isConnected && !v.paused))
   assert.equal(await page.locator('.stage').evaluate(el => getComputedStyle(el).transform), 'none')
-  await status('手机全屏横向显示、进度条、左右双击、转屏和退出恢复')
+  await status('手机轻点画面唤出控件、避免误触、横屏进度与双击、转屏及退出恢复')
+}
+
+async function testTouchGestures(t) {
+  const { page, ctx } = t
+  await localVideo(t)
+  await seek(page, 4)
+  const cdp = await ctx.newCDPSession(page)
+  const video = page.locator('.stage > video')
+  const pad = await page.locator('.gesture-pad').boundingBox()
+  const touch = (type, x, y) => cdp.send('Input.dispatchTouchEvent', {
+    type: 'touch' + type, touchPoints: x === undefined ? [] : [{ x: pad.x + pad.width * x, y: pad.y + pad.height * y }],
+  })
+  const slider = page.getByRole('slider', { name: '播放进度' })
+  await page.touchscreen.tap(pad.x + 52, pad.y + 94)
+  await slider.waitFor({ state: 'hidden' })
+  await touch('Start', .2, .74)
+  await touch('Move', .6, .74)
+  await touch('End')
+  await slider.waitFor()
+  assert.equal(await video.evaluate(v => v.currentTime), 4)
+  await touch('Start', .15, .45)
+  await touch('Move', .4, .45)
+  await touch('Cancel')
+  assert.equal(await video.evaluate(v => v.currentTime), 4)
+  await touch('Start', .15, .45)
+  await touch('Move', .4, .45)
+  assert.equal(await video.evaluate(v => v.currentTime), 4)
+  await touch('End')
+  await page.waitForFunction(() => Math.abs(document.querySelector('video').currentTime - 10) < .2)
+  await video.evaluate(v => v.play())
+  await touch('Start', .5, .4)
+  await page.waitForFunction(() => document.querySelector('video').playbackRate === 2)
+  await page.evaluate(() => window.dispatchEvent(new Event('blur')))
+  await touch('End')
+  assert.equal(await video.evaluate(v => v.playbackRate), 1)
+  await status('触屏从隐藏进度条起步不跳播，取消横滑和中断长按时恢复播放状态')
+}
+
+async function testMobileEpisodes({ page, go }) {
+  await page.addInitScript(() => {
+    localStorage.setItem('kazumi:prefs', JSON.stringify({ gestures: false, autoplay: false }))
+  })
+  await go('play/311')
+  const files = ['第一段.mp4', '第二段.mp4'].map(name => ({ name, mimeType: 'video/mp4', buffer: readFileSync(clip) }))
+  await page.locator('.manual input[type=file]').setInputFiles(files)
+  await ready(page)
+  await seek(page, 4)
+  const inline = page.locator('.watch-sources')
+  assert.equal(await inline.getByRole('combobox', { name: '切换线路' }).count(), 0)
+  const episode = await button(inline, '第二段.mp4').boundingBox()
+  assert(episode.y + episode.height <= page.viewportSize().height && episode.height >= 44)
+  const pad = await page.locator('.gesture-pad').boundingBox()
+  await page.touchscreen.tap(pad.x + 52, pad.y + 86)
+  await page.locator('.control-bar').waitFor({ state: 'hidden' })
+  await page.touchscreen.tap(pad.x + pad.width / 2, pad.y + pad.height / 2)
+  await button(page, '全屏').tap()
+  const full = page.locator('.stage.theater[data-gestures=false]')
+  await full.waitFor()
+  const open = button(full, '打开选集面板')
+  await open.tap()
+  const list = page.getByRole('dialog', { name: '选集' })
+  assert.equal(await list.evaluate(el => getComputedStyle(el).rotate), '90deg')
+  await button(list, '第一段.mp4').tap()
+  assert(await full.locator('video').evaluate(v => v.paused && Math.abs(v.currentTime - 4) < .2))
+  await open.tap()
+  await button(list, '第二段.mp4').tap()
+  await list.waitFor({ state: 'detached' })
+  await full.locator('.stage-top span', { hasText: '第二段.mp4' }).waitFor()
+  await ready(page)
+  await button(full, '播放器菜单').tap()
+  await button(page.getByRole('dialog', { name: '更多' }), '字幕').tap()
+  await button(page.getByRole('dialog', { name: '字幕' }), '关闭').tap()
+  await button(full, '缩小画面').tap()
+  await full.waitFor({ state: 'detached' })
+  assert.equal(await button(inline, '第二段.mp4').getAttribute('aria-pressed'), 'true')
+  assert.equal(await page.locator('dialog[open]').count(), 0)
+  await status('关闭手势仍可唤出手机控件，横屏重选本集保留进度，切集和打开字幕后仍可退出')
 }
 
 async function testControls(t) {
@@ -1671,7 +1977,7 @@ async function testHLS(t) {
   await status('直接 HLS 预览、播放、分片缓存、断网刷新和离线定位')
 }
 
-async function testPairing(browser) {
+async function nodePairing() {
   // Exercise the optional HTTPS server without opening a port on any LAN interface.
   const host = '127.0.0.1'
   execFileSync(
@@ -1708,7 +2014,18 @@ async function testPairing(browser) {
   await once(server, 'listening')
   const port = server.address().port
   config.pairing = pairing(host, port)
-  const { origin, code } = config.pairing
+  return {
+    ...config.pairing,
+    reset() { config.pairing = pairing(host, port) },
+    close() {
+      server.closeAllConnections()
+      server.close()
+    },
+  }
+}
+
+async function testPairing(browser) {
+  const { origin, code, reset, close } = await (backend ? backend.pairing() : nodePairing())
   const ctx = await browser.newContext({
     ignoreHTTPSErrors: true,
     locale: 'zh-CN',
@@ -1768,15 +2085,14 @@ async function testPairing(browser) {
         }),
     )
     assert.equal(conn, true)
-    config.pairing = pairing(host, port)
+    await reset()
     assert.equal((await check()).status(), 401)
     await page.reload({ waitUntil: 'domcontentloaded' })
     await page.locator('[name=code]').waitFor()
     await status('仅回环 HTTPS 配对、跨站拒绝、媒体保护、WSS 与重启失效')
   } finally {
     await ctx.close()
-    server.closeAllConnections()
-    server.close()
+    await close()
   }
 }
 
@@ -1815,6 +2131,8 @@ async function run(engine) {
     console.log(engine)
     await test(testVideoFullscreen, phone)
     await test(testMobileFullscreen, phone)
+    await test(testMobileEpisodes, phone)
+    if (engine === 'chromium') await test(testTouchGestures, phone)
     await testPairing(browser)
     if (engine === 'chromium')
       await test(async (a) => {
@@ -1826,6 +2144,9 @@ async function run(engine) {
     await test(testLayout)
     await test(testSearchScroll, desktop)
     await test(testSearchResults)
+    await test(testSlowSearch)
+    await test(testLocalSeries)
+    await test(testSequelEvidence)
     await test(testAsk)
     await test(testTimelineSearch)
     await test(testProgressiveTimeline)
@@ -1857,40 +2178,51 @@ async function run(engine) {
     await browser.close()
   }
 }
-try {
-  const ffmpeg = (...args) => execFileSync('ffmpeg', ['-loglevel', 'error', ...args], { cwd: work })
-  ffmpeg(
-    '-f',
-    'lavfi',
-    '-i',
-    'testsrc2=s=640x360:r=24:d=24',
-    '-f',
-    'lavfi',
-    '-i',
-    'sine=frequency=470:duration=24',
-    '-pix_fmt',
-    'yuv420p',
-    '-vcodec',
-    'libx264',
-    '-preset',
-    'ultrafast',
-    '-g',
-    '48',
-    '-movflags',
-    '+faststart',
-    '-acodec',
-    'aac',
-    '-b:a',
-    '64k',
-    clip,
-  )
-  ffmpeg('-i', clip, '-c', 'copy', '-hls_time', '2', '-hls_list_size', '0', '-f', 'hls', 'clip.m3u8')
-  assert(readFileSync(clip).length > 4 * 1024 * 1024)
-  await testResolver()
-  for (const engine of process.argv.slice(2).length ? process.argv.slice(2) : ['chromium', 'webkit'])
-    await run(engine)
-} finally {
-  site.close()
-  control.close()
-  rmSync(work, { recursive: true, force: true })
+
+export async function runBrowserSuite(start) {
+  try {
+    const ffmpeg = (...args) => execFileSync('ffmpeg', ['-loglevel', 'error', ...args], { cwd: work })
+    ffmpeg(
+      '-f',
+      'lavfi',
+      '-i',
+      'testsrc2=s=640x360:r=24:d=24',
+      '-f',
+      'lavfi',
+      '-i',
+      'sine=frequency=470:duration=24',
+      '-pix_fmt',
+      'yuv420p',
+      '-vcodec',
+      'libx264',
+      '-preset',
+      'ultrafast',
+      '-g',
+      '48',
+      '-movflags',
+      '+faststart',
+      '-acodec',
+      'aac',
+      '-b:a',
+      '64k',
+      clip,
+    )
+    ffmpeg('-i', clip, '-c', 'copy', '-hls_time', '2', '-hls_list_size', '0', '-f', 'hls', 'clip.m3u8')
+    assert(readFileSync(clip).length > 4 * 1024 * 1024)
+    if (start) {
+      backend = await start(work)
+      site.removeAllListeners('upgrade')
+      site.on('upgrade', backend.upgrade)
+      await backend.resolver()
+    } else await testResolver()
+    for (const engine of process.argv.slice(2).length ? process.argv.slice(2) : ['chromium', 'webkit'])
+      await run(engine)
+  } finally {
+    site.close()
+    control.close()
+    await backend?.close()
+    rmSync(work, { recursive: true, force: true })
+  }
 }
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) await runBrowserSuite()

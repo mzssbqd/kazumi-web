@@ -457,7 +457,11 @@ try {
   start(caddy, ['run', '--config', config])
   const mock = join(dir, 'offline.mjs')
   writeFileSync(mock, 'globalThis.fetch = async () => Response.json({})')
-  start(process.execPath, ['--import', mock, join(build, 'server/login.ts')])
+  if (existsSync(join(build, 'kazumi'))) {
+    start(join(build, 'kazumi'), ['--login', '--prewarm=false', '--dist', join(build, 'dist')])
+  } else {
+    start(process.execPath, ['--import', mock, join(build, 'server/login.ts')])
+  }
   for (let n = 0; n < 100; n++) {
     if (existsSync(join(dir, 'web.sock')) && existsSync(join(dir, 'verify.sock'))) break
     await sleep(50)

@@ -2,13 +2,21 @@ import { siteName, siteTitle } from '../data/brand.ts'
 import { cloud, hosted } from '../data/prefs.ts'
 import { useState, useEffect, useLayoutEffect, useRef } from 'react'
 import {
-  ChevronRight,
+  AudioLines,
+  BookOpen,
   ChevronDown,
-  Clapperboard,
+  ChevronRight,
   ExternalLink,
+  FolderOpen,
   HardDriveDownload,
+  Layers,
+  ListVideo,
+  MessageSquareText,
+  MessagesSquare,
+  Radio,
   RefreshCw,
   Settings2,
+  Star,
   X,
 } from 'lucide-react'
 import { type Show, episodeKinds, index, sourceTitle } from '../data/model.ts'
@@ -16,7 +24,7 @@ import { getLibrary, getPrefs, getRules, useLibraryItem, watches, usePrefs } fro
 import { useView } from '../data/navigation.ts'
 import { useData, message } from '../data/request.ts'
 import { type Match, type Rule } from '../rules/engine.ts'
-import { Back, Load, Tabs, Favorite, Collect, href, Modal } from '../ui/shared.tsx'
+import { Back, Load, Tabs, href, Modal } from '../ui/shared.tsx'
 import { Comments, type Ep } from '../ui/detail.tsx'
 import { playSaved } from '../ui/downloads.tsx'
 import { useArchive } from './archive.ts'
@@ -184,7 +192,7 @@ export function WatchPage({ id, params }: { id: number; params: URLSearchParams 
       side.current?.scrollIntoView({ behavior: prefs.avoidMotion ? 'instant' : 'smooth', block: 'start' })
   }
   const sourceTab = () => {
-    if (id <= 0 && tab === '视频源' && !media && !loading && !error) {
+    if (tab === '视频源' && !media && !loading && !error) {
       options(true)
       return
     }
@@ -539,6 +547,10 @@ export function WatchPage({ id, params }: { id: number; params: URLSearchParams 
       void choose(fromSaved(cached[0], archive.saved), show)
       return
     }
+    if (!getRules().some(r => !r.disabled)) {
+      change('视频源')
+      return
+    }
     void startAutomatic(show)
   }, [archive.loaded, show, searchRound])
   const special = media?.entry.special || requested
@@ -551,34 +563,48 @@ export function WatchPage({ id, params }: { id: number; params: URLSearchParams 
     ? mainEpisodeIndex(media.entry) ?? media.entry.episode
     : pick?.episode ?? indexEp
   const tabs = [
-    ...(pick || id > 0 ? ['选集'] : []),
-    '视频源',
-    ...(media || tab === '弹幕列表' ? ['弹幕列表'] : []),
-    ...(show && show.id > 0 ? ['讨论'] : []),
-  ]
+    { name: '选集', Icon: ListVideo, enabled: pick || tab === '选集' },
+    { name: '视频源', Icon: Layers, enabled: true },
+    { name: '弹幕列表', Icon: MessageSquareText, enabled: media || tab === '弹幕列表' },
+    { name: '讨论', Icon: MessagesSquare, enabled: show && show.id > 0 },
+  ].filter(t => t.enabled)
+  function chooseEpisode(p: Pick) {
+    if (media && !error && pick?.road === p.road && pick.episode === p.episode) {
+      expand(false)
+      return
+    }
+    const sameEpisode = p.road !== pick?.road && media && episodeKey(episodeAt(p).label) === episodeKey(media.entry.label)
+    void choose({ ...p, time: sameEpisode ? currentTime() : undefined })
+  }
   const switched = media?.order && pick &&
     (media.order.channel !== pick.channel || media.order.road !== pick.road)
   const saved = show ? archive.saved.filter((c) => c.show.id === show.id) : []
   const openStandalone = id <= 0
+  const fileTitle = openStandalone && pick?.channel.files && media?.entry.label
+  const SourceIcon = pick?.channel.files ? FolderOpen : pick?.channel.cached ? HardDriveDownload : Radio
   return (
     <div className={'watch wrap' + (wide ? ' wide' : '') + (lightsOff ? ' lights-off' : '')}>
       {lightsOff && <button className="light-curtain" aria-label="恢复页面亮度" onClick={() => dim(false)} />}
       <header className="watch-top row" inert={sheet || lightsOff}>
         <Back fallback={id > 0 ? '#/show/' + id : '#/home'} />
-        <a href="#/home" className="watch-brand">
-          {siteName}
+        <a href="#/home" className="watch-home" aria-label={siteName + '首页'}>
+          <img src="/symbol.svg" width="32" height="30" alt="" />
+          <span className="watch-brand">{siteName}</span>
         </a>
-        <ChevronRight size={16} className="watch-divider" />
         <h1 className="watch-crumbs">
-          {show && show.id > 0 ? <a href={href(show)} title={show.title}>{show.title}</a> : show?.title || '打开视频'}
+          {show && show.id > 0
+            ? <a href={href(show)} title={show.title}><span>{show.title}</span><ChevronRight size={17} /></a>
+            : fileTitle || show?.title || '打开视频'}
         </h1>
-        {media && <span className="watch-episode">{media.entry.label}</span>}
+        {media && !fileTitle && media.entry.label !== show?.title && media.entry.label !== show?.kind && (
+          <span className="watch-episode" title={media.entry.label}><AudioLines size={16} />{media.entry.label}</span>
+        )}
         <span className="watch-spacer" />
-        <a className="icon" aria-label="缓存列表" href="#/downloads">
-          <HardDriveDownload />
+        <a className="watch-link" aria-label="缓存列表" title="缓存列表" href="#/downloads">
+          <HardDriveDownload /><span>缓存列表</span>
         </a>
-        <a className="icon" aria-label="播放器偏好" href="#/settings?tab=player">
-          <Settings2 />
+        <a className="watch-link" aria-label="播放器偏好" title="播放器偏好" href="#/settings?tab=player">
+          <Settings2 /><span>播放器偏好</span>
         </a>
       </header>
       <div className="watch-layout">
@@ -588,6 +614,7 @@ export function WatchPage({ id, params }: { id: number; params: URLSearchParams 
             video={stage}
             media={media}
             openEpisodes={() => showPanel('选集')}
+            chooseEpisode={chooseEpisode}
             tracks={tracks}
             wide={wide}
             toggleWide={() => setWide(!wide)}
@@ -688,56 +715,31 @@ export function WatchPage({ id, params }: { id: number; params: URLSearchParams 
               />
             </Modal>
           )}
-          <div className="video-about">
-            <div>
-              {media ? (
-                <p className="episode-source">
-                  <span className="playing-source">
-                    <b>{media.entry.label}</b>
-                    {switched && <span role="status" className="link">已自动换源</span>}
-                    {media.entry.rule}
-                  </span>
-                  {media.page && (
-                    <a
-                      className="btn source-page"
-                      href={media.page}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      title="在新标签页打开来源网页"
-                    >
-                      打开来源网页 <ExternalLink aria-hidden="true" />
-                    </a>
-                  )}
-                </p>
-              ) : id > 0 ? (
-                <p>{loading || (error ? '' : requested ? '请核对特别内容的分集。' : '正在准备播放')}</p>
-              ) : (
-                <p>{cloud ? '输入 MP4、WebM 或 HLS 播放地址。' : '支持多选本地视频，或输入 MP4、WebM、HLS 播放地址。'}</p>
-              )}
-            </div>
-            {show && show.id > 0 && (
-              <div className="row">
-                <Collect show={show} />
-                <Favorite show={show} />
-              </div>
-            )}
-          </div>
-          {media?.via === '中转' && (
-            <p className="hint">当前视频经过{cloud ? '私人服务器' : '本机服务'}中转，会使用服务端带宽。</p>
-          )}
           {show?.summary && (
             <details className="watch-intro">
-              <summary>作品简介 <ChevronDown size={16} /></summary>
+              <summary>
+                <BookOpen size={19} />作品简介
+                <span>{[show.date?.slice(0, 4), show.kind].filter(Boolean).join(' · ')}</span>
+                {prefs.ratings && !!show.score && <b><Star size={14} fill="currentColor" />{show.score.toFixed(1)}</b>}
+                <ChevronDown size={18} />
+              </summary>
               <p>{show.summary}</p>
             </details>
           )}
           {showInfo.error && show && !existing && <Load {...showInfo} />}
-          {!show && id > 0 && showInfo.loading && <Load {...showInfo} />}
         </div>
         {sheet && <button className="panel-shade" onClick={() => expand(false)} aria-label="收起面板" />}
         <aside ref={side} inert={lightsOff} aria-label="选集和播放信息" className={'watch-sources' + (sheet ? ' panel-sheet' : '')}>
           {sheet && <button className="icon panel-close" aria-label="关闭面板" onClick={() => expand(false)}><X /></button>}
-          {tabs.length > 1 && <Tabs values={tabs} value={tab} change={change} label="播放面板" />}
+          {tabs.length > 1 && (
+            <div className="tabs" role="group" aria-label="播放面板">
+              {tabs.map(({ name, Icon }) => (
+                <button key={name} aria-pressed={tab === name} onClick={() => change(name)}>
+                  <Icon size={17} />{name}
+                </button>
+              ))}
+            </div>
+          )}
           <div className="source-scroll">
             <div hidden={tab !== '视频源'}>
               {recent &&
@@ -774,34 +776,32 @@ export function WatchPage({ id, params }: { id: number; params: URLSearchParams 
             )}
             {tab === '选集' && pick && show && (
               <>
-                <div className="row space channel">
-                  <span>
-                    <small>{pick.channel.origin}</small>
-                    {pick.channel.match.name}
-                  </span>
-                  <button className="subtle" onClick={sourceTab}>
-                    <RefreshCw size={16} />
-                    换源
-                  </button>
+                <div className="channel">
+                  <SourceIcon size={18} />
+                  <div>
+                    <small title={pick.channel.origin}>{pick.channel.origin}</small>
+                    {switched && <span role="status">已自动换源</span>}
+                    {pick.channel.rule && pick.channel.match.name && pick.channel.match.name !== show.title && (
+                      <span title={pick.channel.match.name}>{pick.channel.match.name}</span>
+                    )}
+                  </div>
+                  {media?.page && (
+                    <a className="source-page" aria-label="打开来源网页" title="在新标签页打开来源网页"
+                      href={media.page} target="_blank" rel="noopener noreferrer">
+                      来源页 <ExternalLink size={15} />
+                    </a>
+                  )}
+                  <button onClick={sourceTab}><RefreshCw size={16} />换源</button>
                 </div>
-                <EpisodeList
-                  pick={pick}
-                  choose={(p) =>
-                    choose({
-                      ...p,
-                      time:
-                        p.road !== pick.road && media &&
-                        episodeKey(episodeAt(p).label) === episodeKey(media.entry.label)
-                          ? currentTime()
-                          : undefined,
-                    })
-                  }
-                  show={show}
-                />
+                {media?.via === '中转' && (
+                  <p className="hint">当前通过{cloud ? '私人服务器' : '本机服务'}中转，会消耗服务端流量。</p>
+                )}
+                <EpisodeList pick={pick} choose={chooseEpisode} show={show} />
               </>
             )}
             {tab === '弹幕列表' && (
-              <DanmakuList key={media?.attempt} dots={tracks.visibleDots} video={stage} onJump={() => expand(false)} />
+              <DanmakuList key={media?.attempt} dots={tracks.visibleDots} total={tracks.dots.length}
+                video={stage} onJump={() => expand(false)} />
             )}
             {tab === '讨论' && show && (
               <Discussion
@@ -814,12 +814,6 @@ export function WatchPage({ id, params }: { id: number; params: URLSearchParams 
           </div>
         </aside>
       </div>
-      {!media && openStandalone && (
-        <p className="watch-note muted">
-          <Clapperboard size={16} />
-          可在作品详情页打开视频，让观看进度与清单关联。
-        </p>
-      )}
     </div>
   )
 }

@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type RefObject } from 'react'
 import {
   ArrowDownWideNarrow,
   ArrowUpNarrowWide,
+  ChevronDown,
   ChevronRight,
   FileVideo,
   FolderOpen,
@@ -175,10 +176,10 @@ export function Sources({
     <>
       <div className="row space source-head">
         <h3>{enabled.length ? '匹配视频源' : '选择播放方式'}</h3>
-        <a href="#/settings?tab=rules" className="muted">
+        {!!enabled.length && <a href="#/settings?tab=rules">
           <Settings2 size={16} />
-          管理
-        </a>
+          管理视频源
+        </a>}
       </div>
       {enabled.length ? (
         <>
@@ -210,7 +211,7 @@ export function Sources({
                   open={!!result?.matches.length}
                 >
                   <summary>
-                    {r.name}{' '}
+                    <ChevronDown size={17} />{r.name}
                     <span>
                       {result ? (
                         result.error ? (
@@ -234,12 +235,11 @@ export function Sources({
                   {result?.matches.map((match, i) => (
                     <button
                       key={i}
-                      className={
-                        selected?.origin === r.name && selected.match.src === match.src ? 'active' : ''
-                      }
+                      aria-current={selected?.origin === r.name && selected.match.src === match.src}
                       onClick={() => select(r, match)}
                     >
-                      {match.name}
+                      <Play size={14} fill="currentColor" />
+                      <span>{match.name}</span>
                       <ChevronRight size={17} />
                     </button>
                   ))}
@@ -251,7 +251,8 @@ export function Sources({
         <a className="add-rule row" href="#/settings?tab=rules">
           <Puzzle />
           <span>
-            安装视频源<small>从规则仓库选择或导入自己的规则</small>
+            {rules.length ? '启用视频源' : '安装视频源'}
+            <small>{rules.length ? '已有视频源全部停用' : '从规则仓库选择或导入自己的规则'}</small>
           </span>
           <ChevronRight />
         </a>
@@ -260,80 +261,98 @@ export function Sources({
     </>
   )
 }
+const numberedEpisode = /^第\s*(\d{1,4})\s*[集话話]$/
+
 export function EpisodeList({ pick, choose, show }: { pick: Pick; choose: (p: Pick) => void; show: Show }) {
   const { channel: c, road, episode } = pick
   const prefs = usePrefs(),
     lib = useLibrary()
   const [desc, reverse] = useState(false)
   const [line, select] = useState(road)
-  useEffect(() => select(road), [road, c])
+  const [reveal, setReveal] = useState(false)
+  useEffect(() => {
+    select(road)
+    setReveal(false)
+  }, [road, c])
   const items = c.roads[line]?.episodes ?? []
   const current = useRef<HTMLButtonElement>(null)
   const list = useRef<HTMLDivElement>(null)
+  function center(focus = false) {
+    const button = current.current
+    const box = list.current
+    if (!button || !box) return
+    // Measure inside the list so a quarter turn of the fullscreen player doesn't change the scroll axis.
+    box.scrollTop = button.offsetTop - (box.clientHeight - button.offsetHeight) / 2
+    if (focus) button.focus({ preventScroll: true })
+  }
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => center())
+    return () => cancelAnimationFrame(frame)
+  }, [c, episode, line, desc, prefs.listView, prefs.hideWatched, reveal])
   function locate() {
     select(road)
-    requestAnimationFrame(() => {
-      const button = current.current
-      const box = list.current
-      if (!button || !box) return
-      box.scrollTop += button.getBoundingClientRect().top - box.getBoundingClientRect().top
-        - (box.clientHeight - button.offsetHeight) / 2
-      button.focus({ preventScroll: true })
-    })
+    requestAnimationFrame(() => center(true))
   }
-  const rows = items.map((item, i) => ({ item, i }))
+  const rows = items.map((item, i) => {
+    const target = { ...pick, road: line, episode: i, time: undefined }
+    const previous = !prefs.privateMode && previousWatch(show, entryAt(target), lib)
+    return { item, i, target, previous, selected: episode === i && line === road }
+  }).filter(({ previous, selected }) => !prefs.hideWatched || reveal || selected || !previous || !previous.complete)
   if (desc) rows.reverse()
+  const numbered = !prefs.listView && items.length > 4 && items.every(v => numberedEpisode.test(v.label))
+  const long = prefs.listView || (!numbered && items.some(v => v.label.length > 4))
+  const multiple = items.length > 1
+  const locateCurrent = episode >= 0 && (line !== road || items.length > (long ? 5 : 24))
+  const groups = items.length > 50 ? [...new Set(rows.map(({ i }) => Math.floor(i / 50)))] : []
   return (
     <div className="chapter-box">
-      <div className="row space source-head">
-        <Picker label="切换线路" value={line} onChange={select}
-          options={c.roads.map((r, i) => [i, r.name + ' · ' + r.episodes.length + ' 集'])} />
-        <button
-          className="icon"
-          onClick={() => reverse(!desc)}
-          aria-label={desc ? '按升序排列' : '按降序排列'}
-        >
-          {desc ? <ArrowUpNarrowWide /> : <ArrowDownWideNarrow />}
-        </button>
-      </div>
-      {episode >= 0 && (
+      {(multiple || c.roads.length > 1) && (
         <div className="row chapter-actions">
+          {c.roads.length > 1 ? (
+            <Picker label="切换线路" value={line} onChange={select}
+              options={c.roads.map((r, i) => [i, r.name + ' · ' + r.episodes.length + ' 集'])} />
+          ) : <strong>共 {items.length} 集</strong>}
+          {multiple && episode >= 0 && (
+            <button role="switch" aria-checked={prefs.autoNext} onClick={() => updatePrefs({ autoNext: !prefs.autoNext })}>
+              自动连播<i />
+            </button>
+          )}
+          {multiple && (
+            <button className="icon" onClick={() => reverse(!desc)}
+              title={desc ? '按升序排列' : '按降序排列'} aria-label={desc ? '按升序排列' : '按降序排列'}>
+              {desc ? <ArrowUpNarrowWide /> : <ArrowDownWideNarrow />}
+            </button>
+          )}
+        </div>
+      )}
+      {locateCurrent && (
+        <div className="row chapter-jump">
           <button className="link" onClick={locate}><LocateFixed size={16} />定位当前集</button>
-          {items.length > 50 && (
-            <Picker label="分段定位" value={-1} placeholder="分段"
-              options={Array.from({ length: Math.ceil(items.length / 50) }, (_, group) =>
+          {groups.length > 1 && (
+            <Picker label="分段定位" value={-1} placeholder="分段定位"
+              options={groups.map(group =>
                 [group, (group * 50 + 1) + '–' + Math.min(items.length, (group + 1) * 50)] as const)}
               onChange={from => {
                 const box = list.current
                 const target = box?.querySelector<HTMLElement>('[data-group="' + from + '"]')
-                if (box && target) box.scrollTop += target.getBoundingClientRect().top - box.getBoundingClientRect().top
+                if (box && target) box.scrollTop = target.offsetTop
               }} />
           )}
-          <button role="switch" aria-checked={prefs.autoNext} onClick={() => updatePrefs({ autoNext: !prefs.autoNext })}>
-            自动连播<i />
-          </button>
         </div>
       )}
       {!items.length ? (
         <Empty title="没有可播放的分集" />
+      ) : !rows.length ? (
+        <button className="subtle" onClick={() => setReveal(true)}>显示已看完的 {items.length} 集</button>
       ) : (
-        <div
-          ref={list}
-          className={
-            'chapter-list' + (prefs.listView || rows.some((v) => v.item.label.length > 8) ? ' long' : '')
-          }
-        >
-          {rows.map(({ item, i }) => {
-            const target = { ...pick, road: line, episode: i, time: undefined }
-            const previous = previousWatch(show, entryAt(target), lib)
-            const watched = !prefs.privateMode && previous
-            const selected = episode === i && line === road
-            if (prefs.hideWatched && watched && previous.complete && !selected) return null
+        <div ref={list} className={'chapter-list' + (long ? ' long' : numbered ? ' numbered' : '')}>
+          {rows.map(({ item, i, target, selected, previous }) => {
             return (
-              <button key={i} ref={selected ? current : undefined} data-group={Math.floor(i / 50)} title={item.label} aria-pressed={selected} onClick={() => choose(target)}>
-                {selected && <Play size={13} fill="currentColor" />}
-                {item.label}
-                {watched && (
+              <button key={i} ref={selected ? current : undefined} data-group={Math.floor(i / 50)}
+                title={item.label} aria-label={item.label} aria-pressed={selected} onClick={() => choose(target)}>
+                {selected && <Play size={12} fill="currentColor" />}
+                {numbered ? item.label.replace(numberedEpisode, '$1') : item.label}
+                {previous && (
                   <i
                     style={{
                       width:

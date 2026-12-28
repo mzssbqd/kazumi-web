@@ -1,7 +1,7 @@
 import MiniSearch from 'minisearch'
 import { z } from 'zod'
 import { index, normalize, shelf, type Show } from '../../src/data/model.ts'
-import { searchIntent, titles } from '../../src/data/search.ts'
+import { searchIntent, titleForms, titles } from '../../src/data/search.ts'
 import { chineseNumber } from '../../src/player/episode.ts'
 import { discover, metadata } from '../metadata.ts'
 import { publicCatalog } from '../hosting.ts'
@@ -36,18 +36,29 @@ fullText.addAll(shelf.map(s => ({ ...s, tags: s.tags.join(' ') })))
 // Only bind numbered seasons with the same title stem. Never infer a season from release order.
 const seasons = new Map<string, Map<number, string>>()
 for (const [id, names] of titles) for (const name of names) {
-  const part = /^(.+?)\s*第\s*([一二三四五六七八九十\d]+)\s*[季期]$/u.exec(name)
-  if (!part) continue
+  const part = /^(.+?)\s*第\s*([一二三四五六七八九十\d]+)\s*[季期](?:\s+(.+))?$/u.exec(name)
+  if (!part || (part[3] && /总集篇|劇場版|剧场版|外传|特典|特别篇|第.+部分|\b(?:part|ova|oad|sp)\b/i.test(part[3]))) continue
   const key = normalize(part[1]) + ':' + chineseNumber(part[2])
   if (!seasons.has(key)) seasons.set(key, new Map())
-  seasons.get(key)!.set(id, name)
+  seasons.get(key)!.set(id, part[3] ? names[0] : name)
 }
 export function* indexedSeasons(title: string) {
-  const prefix = normalize(title) + ':'
+  const { id } = searchIntent(title)
+  const roots = new Set([title, ...(id ? titleForms(id) : [])].map(normalize))
+  const found = new Map<number, Map<number, string>>()
   for (const [key, choices] of seasons) {
-    if (!key.startsWith(prefix) || choices.size !== 1) continue
+    const [root, n] = key.split(':')
+    if (!roots.has(root)) continue
+    const season = Number(n)
+    if (!found.has(season)) found.set(season, new Map())
+    for (const [subject, name] of choices) {
+      if (!found.get(season)!.has(subject)) found.get(season)!.set(subject, name)
+    }
+  }
+  for (const [season, choices] of found) {
+    if (choices.size !== 1) continue
     const [[id, name]] = choices
-    yield { id, title: name, season: Number(key.slice(prefix.length)) }
+    yield { id, title: name, season }
   }
 }
 export function constrain(question: string, query: Query): Query {
@@ -212,11 +223,11 @@ export async function retrieve(q: Query, signal: AbortSignal, load = publicCatal
   for (const s of local.slice(0, 10)) {
     if (rows.length === 5) break
     if (!q.season) { add(s); continue }
-    const stem = normalize(s.title)
-    const next = seasons.get(stem + ':' + q.season)
-    if (q.season === 1 && !next && seasons.has(stem + ':2')) { add(s); continue }
-    if (next?.size !== 1) continue
-    const [id, title] = [...next][0]
+    const releases = [...indexedSeasons(s.title)]
+    const next = releases.find(r => r.season === q.season)
+    if (q.season === 1 && !next && releases.some(r => r.season === 2)) { add(s); continue }
+    if (!next) continue
+    const { id, title } = next
     const target = index.get(id)
     if (target) { add(target, s); continue }
     // An index entry proves only a title and ID. Never copy score, date, tags or cover from season one.

@@ -46,6 +46,9 @@ export function play(video: HTMLVideoElement) {
 export const move = (v: HTMLVideoElement, time: number) => {
   if (v.readyState && Number.isFinite(time)) v.currentTime = clamp(time, 0, v.duration || Infinity)
 }
+export function canPip(v: ScreenVideo | null) {
+  return document.pictureInPictureEnabled || v?.webkitSupportsPresentationMode?.('picture-in-picture')
+}
 export async function pip(v: ScreenVideo) {
   try {
     if (document.pictureInPictureElement) await document.exitPictureInPicture()

@@ -28,7 +28,7 @@ export function Scrubber({ video, media, nativeHls, cache, lowMemory, time, leng
   nativeHls?: boolean; curve?: string; preview?: (active: boolean) => void
   video: VideoRef; media?: Playback; time: number; length: number; buffer: number; controls: () => void
 }) {
-  const pointer = useRef<number | null>(null)
+  const pointer = useRef<{ id: number; x: number; y: number; moved: boolean; onRail: boolean } | null>(null)
   const [target, setTarget] = useState<number | null>(null)
   const hovering = target != null
   useEffect(() => preview?.(hovering), [hovering, preview])
@@ -43,10 +43,19 @@ export function Scrubber({ video, media, nativeHls, cache, lowMemory, time, leng
     if (video.current) move(video.current, at)
     controls()
   }
-  useEffect(() => {
+  function cancel() {
     setTarget(null)
     setDrag(false)
     pointer.current = null
+  }
+  useEffect(() => {
+    cancel()
+    window.addEventListener('blur', cancel)
+    document.addEventListener('visibilitychange', cancel)
+    return () => {
+      window.removeEventListener('blur', cancel)
+      document.removeEventListener('visibilitychange', cancel)
+    }
   }, [media])
   const ratio = (at: number) => clamp(100 * at / (length || 1), 0, 100)
   const shown = drag && target != null ? target : time
@@ -73,22 +82,34 @@ export function Scrubber({ video, media, nativeHls, cache, lowMemory, time, leng
         e.stopPropagation()
         e.currentTarget.focus({preventScroll: true})
         e.currentTarget.setPointerCapture(e.pointerId)
-        pointer.current = e.pointerId
+        const { x, y, height } = playerPoint(e)
+        const onRail = e.pointerType === 'mouse' || Math.abs(y - height / 2) <= 10
+        pointer.current = { id: e.pointerId, x, y, moved: false, onRail }
         setDrag(true)
-        setTarget(point(e))
+        if (onRail) setTarget(point(e))
         controls()
       }}
       onPointerEnter={e => {
         if (length && e.pointerType === 'mouse') setTarget(point(e))
       }}
       onPointerMove={(e) => {
-        if (!length || (pointer.current !== e.pointerId && e.pointerType !== 'mouse')) return
+        const start = pointer.current
+        if (!length || (start?.id !== e.pointerId && e.pointerType !== 'mouse')) return
+        if (start && !start.moved && e.pointerType !== 'mouse') {
+          const { x, y } = playerPoint(e)
+          const dx = Math.abs(x - start.x), dy = Math.abs(y - start.y)
+          if (dy > 10 && dy > dx) return cancel()
+          if (dx < 6) return
+          start.moved = true
+        }
         setTarget(point(e))
-        if (pointer.current === e.pointerId) controls()
+        if (start) controls()
       }}
       onPointerUp={(e) => {
-        if (pointer.current !== e.pointerId) return
+        const start = pointer.current
+        if (start?.id !== e.pointerId) return
         e.stopPropagation()
+        if (!start.onRail && !start.moved) return cancel()
         const at = point(e)
         pointer.current = null
         setDrag(false)
@@ -96,12 +117,8 @@ export function Scrubber({ video, media, nativeHls, cache, lowMemory, time, leng
         commit(at)
       }}
       onPointerLeave={() => { if (pointer.current == null) setTarget(null) }}
-      onLostPointerCapture={() => {
-        if (pointer.current == null) return
-        pointer.current = null
-        setDrag(false)
-        setTarget(null)
-      }}
+      onPointerCancel={cancel}
+      onLostPointerCapture={e => { if (pointer.current?.id === e.pointerId) cancel() }}
       style={{'--pos': ratio(shown) + '%', '--buffer': ratio(buffer) + '%'} as CSSProperties}
     />
   </div>

@@ -1,7 +1,7 @@
 import { strict as assert } from 'node:assert'
 import test from 'node:test'
-import type { Show } from '../src/data/model.ts'
-import { searchHits, searchIntent, searchSeries } from '../src/data/search.ts'
+import { index, type Show } from '../src/data/model.ts'
+import { firstSearchPage, indexedRelease, indexedTitles, localReleases, searchHits, searchIntent, searchSeries, titles } from '../src/data/search.ts'
 
 const title = '我心里危险的东西'
 function item(id: number, name: string, date = '', kind = 'TV'): Show {
@@ -151,4 +151,162 @@ test('movie-only results keep their subtitles and distinct adaptations keep thei
   ])
   assert.deepEqual(entries.map(e => e.label), ['本篇', '想要传达的旋律', '誓言的终章'])
   assert.deepEqual(entries.map(e => e.show.date), ['2015', '2017', '2019'])
+})
+
+test('a slow expanded title can be replaced by the original term without losing later pages', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const term = 'ジョジョの奇妙な冒険'
+  const intent = searchIntent(term)
+  assert.equal(intent.id, 43558)
+  const seen: string[] = []
+  const signal = new AbortController().signal
+  const result = firstSearchPage(term, intent, signal, async (q, pending) => {
+    seen.push(q)
+    if (q === intent.keyword) return new Promise((_, reject) =>
+      pending.addEventListener('abort', () => reject(Error('cancelled'))))
+    return { total: 28, items: [item(43558, 'JOJO的奇妙冒险'), item(235128, 'JOJO的奇妙冒险 黄金之风')] }
+  })
+  t.mock.timers.tick(1100)
+  assert.deepEqual(seen, [intent.keyword])
+  t.mock.timers.tick(100)
+  const { keyword, page } = await result
+  assert.equal(keyword, term)
+  assert.equal(page.total, 28)
+  assert.equal(searchSeries(searchHits(page.items, intent, 'match'), intent).length, 2)
+  assert.deepEqual(seen, [intent.keyword, term])
+})
+
+test('search retries only on a slow, failed or irrelevant expansion and preserves usable results', async () => {
+  const signal = new AbortController().signal
+  const term = '我内心的糟糕念头 S2'
+  const intent = searchIntent(term)
+  const good = { total: 2, items: [rows[1], rows[3]] }
+  const other = { total: 1, items: [rows[0]] }
+  for (const behavior of ['matched', 'unrelated', 'timeout', 'empty', 'both', 'rejected', 'rate', 'secondFailed']) {
+    const calls: string[] = []
+    const result = firstSearchPage(term, intent, signal, async q => {
+      calls.push(q)
+      if (behavior === 'both') throw Error('both failed')
+      if (q === term) {
+        if (behavior === 'secondFailed') throw Error('original failed')
+        return good
+      }
+      if (behavior === 'timeout') throw Object.assign(Error('upstream unavailable'), { status: 502 })
+      if (behavior === 'rejected') throw Object.assign(Error('not allowed'), { status: 403 })
+      if (behavior === 'rate') throw Object.assign(Error('upstream 429'), { status: 502 })
+      if (behavior === 'empty') return { total: 0, items: [] }
+      return behavior === 'matched' ? good : other
+    })
+    if (['both', 'rejected', 'rate'].includes(behavior)) await assert.rejects(result)
+    else assert.deepEqual((await result).page, behavior === 'secondFailed' ? other : good)
+    assert.deepEqual(calls, ['matched', 'rejected', 'rate'].includes(behavior) ? [title] : [title, term])
+  }
+})
+
+test('a cancelled search cannot start a second request or replace a newer result', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const controller = new AbortController()
+  const term = '我内心的糟糕念头 S2'
+  const seen: string[] = []
+  const pending = firstSearchPage(term, searchIntent(term), controller.signal, async (q, signal) => {
+    seen.push(q)
+    return new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason)))
+  })
+  controller.abort()
+  t.mock.timers.tick(2000)
+  await assert.rejects(pending, { name: 'AbortError' })
+  assert.deepEqual(seen, [title])
+})
+
+test('offline title links come from the local episode index, with no invented dates or season labels', () => {
+  const links = indexedTitles(searchIntent('ジョジョの奇妙な冒険'))
+  assert(links.some(link => link.id === 235128 && link.title.includes('黄金之风')))
+  assert(links.some(link => link.id === 332261 && link.title.includes('石之海')))
+  assert.equal(new Set(links.map(link => link.id)).size, links.length)
+  assert.deepEqual(indexedTitles(searchIntent('不认识的关键词')), [])
+})
+
+// The public demo intentionally omits the personal shelf and its nicknames.
+const classroomAliases = index.has(214272) ? ['实教'] : []
+
+test('partial, omitted, translated and abbreviated titles keep real seasons together', () => {
+  const samples: [string[], number, number][] = [
+    [['欢迎来到实力', '欢迎来到实力主义', '欢迎来到实力主义的教室', ...classroomAliases, '歡迎來到實力', '实力教室'], 214272, 371546],
+    [['高木同学', '擅长捉弄的高木同学'], 219200, 271151],
+    [['我心里危险', '我内心的糟糕'], 394260, 441795],
+    [['葬送的芙', '芙莉莲'], 400602, 515759],
+    [['jojo', 'JOJO 的奇妙冒险', 'ジョジョの奇妙な冒険'], 43558, 85631],
+    [['夏目友人', '夏目友人帐'], 259, 891],
+    [['轻音少女'], 1424, 3774], [['一拳超人'], 127563, 193619],
+    [['间谍过家家'], 329906, 411427], [['无职转生'], 277554, 373247],
+    [['辉夜大小姐'], 248175, 293049], [['摇曳露营'], 207195, 262897],
+    [['排球少年'], 84171, 120236], [['进击巨人', '进击的巨人'], 55770, 118335],
+  ]
+  for (const [queries, root, second] of samples) for (const q of queries) {
+    const intent = searchIntent(q)
+    const local = localReleases(intent)
+    const results = series(q, local)
+    assert.equal(results.find(r => r.season === 1)?.show.id, root, q)
+    assert.equal(results.find(r => r.season === 2)?.show.id, second, q)
+    assert.equal(results.length, new Set(results.map(e => e.show.id)).size)
+    assert.ok(results.every(e => !e.format || !e.season), q)
+  }
+  for (const q of ['欢迎来到实力3', '欢迎来到实力 第三季', ...classroomAliases.map(q => q + '3'), '實力至上 S3', '我心里危险 第3期'])
+    assert.equal(searchIntent(q).season, 3, q)
+})
+
+test('literal matches survive a missing phrase even outside the bundled catalogue', () => {
+  const base = '银河通往北方的列车'
+  const data = [item(991001, '银河战队'), item(991002, base, '2022'), item(991003, base + ' 第二季', '2025'),
+    item(991004, '银河的列传'), item(991005, '剧场版 ' + base, '2023', '剧场版')]
+  assert.deepEqual(series('银河北方', data).map(e => e.show.id), [991002, 991005, 991003])
+  assert.deepEqual(series('银河列车北方', data), [])
+  assert.deepEqual(series('银往北车', data), [])
+  for (const term of ['欢迎来到', '教室', '少女', '高达', '从零开始', '自由之翼', '86', '不认识的片名']) {
+    assert.equal(searchIntent(term).keyword, term)
+    assert.equal(searchIntent(term).fragment, undefined)
+  }
+  for (const q of ['欢迎来到', '教室', '少女', '高达']) {
+    const local = localReleases(searchIntent(q))
+    assert.ok(local.length > 1)
+    assert.deepEqual(series(q, local), [], q)
+  }
+})
+
+test('public search recovers the full timeline, folds unrelated results and keeps the requested season', async () => {
+  const base = '欢迎来到实力至上主义的教室'
+  const shows = [214272, 371546, 373266, 510710, 663369].map((id, i) =>
+    item(id, base + ['', ' 第二季', ' 第三季', ' 第四季', ' 第五季'][i], ['2017', '2022', '2024', '2026', ''][i]))
+  const data = [item(12071, '欢迎来到宇宙SHOW', '2010', '剧场版'), ...shows, item(991040, '欢迎来到测试学校')]
+  for (const term of [base, '欢迎来到实力', '欢迎来到实力主义', '欢迎来到实力主义的教室', ...classroomAliases, '欢迎来到实力3']) {
+    const intent = searchIntent(term)
+    const calls: string[] = []
+    const result = await firstSearchPage(term, intent, AbortSignal.timeout(1500), async q => {
+      calls.push(q)
+      return { items: data, total: data.length }
+    })
+    assert.equal(intent.id, 214272, term)
+    assert.deepEqual(calls, [index.get(214272)?.title ?? '欢迎来到实力至上主义教室'])
+    const hits = searchHits(result.page.items, intent, 'match')
+    assert.equal(hits.filter(h => h.matches).length, 5)
+    assert.deepEqual(searchSeries(hits, intent).map(e => e.season), [1, 2, 3, 4, 5])
+    if (intent.season) assert.equal(hits[0].show.id, 373266)
+  }
+})
+
+test('a release snapshot has unique IDs, valid dates, and no fabricated scores or episode counts', () => {
+  assert.ok(titles.size > 8000)
+  for (const [id, names] of titles) {
+    assert.ok(Number.isSafeInteger(id) && id > 0)
+    assert.ok(names.length && names.every(name => !!name.trim()))
+    const show = indexedRelease(id)!
+    assert.equal(show.id, id)
+    if (index.has(id)) continue
+    assert.match(show.date, /^\d{4}-\d{2}-\d{2}$/)
+    assert.ok(!Number.isNaN(Date.parse(show.date)))
+    assert.ok(['TV', 'WEB', 'OVA', '剧场版'].includes(show.kind))
+    assert.equal(show.score, undefined)
+    assert.equal(show.eps, 0)
+    assert.equal(show.cover, '')
+  }
 })

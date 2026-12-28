@@ -1,19 +1,44 @@
 import { index, normalize, shelf, type Show } from '../../src/data/model.ts'
-import { searchHits, searchIntent, searchPageSize, searchSeries, titles } from '../../src/data/search.ts'
+import { firstSearchPage, indexedRelease, indexedTitles, searchHits, searchIntent, searchPageSize, searchSeries, titles, type SearchPage } from '../../src/data/search.ts'
+import { release, type Release } from '../../src/data/continuation.ts'
 import { publicCatalog } from '../hosting.ts'
 import { cache, metadata } from '../metadata.ts'
 import { indexedSeasons, project } from './retrieve.ts'
 
 type Entry = { show: Show; season: number }
-export type Series = { main: Entry[]; extras: Show[]; seasonCount: number; partial: boolean }
+export type Series = { main: Entry[]; extras: Show[]; seasonCount: number; partial: boolean; related?: Release[] }
 type Relation = Show & { relation: string }
 const serial = (show: Show) => show.kind === 'TV' || show.kind === 'WEB'
-const compilation = (s: Show) => [s.title, s.original, ...(titles.get(s.id) ?? [])].some(t =>
+export const compilation = (s: Show) => [s.title, s.original, ...(titles.get(s.id) ?? [])].some(t =>
   /总集篇|総集編|特[别別][編编][集辑輯]|特别篇|特別篇|特別編|回顾篇|\bRecap\b/i.test(t))
 const valid = (s: Show) => Number.isSafeInteger(s.id) && s.id > 0 && !!s.title
 
+// A shared title establishes a family, not a release order or direct link.
+// Keep unnumbered arcs available to the conversation without counting them as seasons.
+function relatedReleases(intent: ReturnType<typeof searchIntent>, shows: Show[], skip: Set<number>) {
+  const rows = searchSeries(searchHits(shows, intent, 'match'), intent)
+    .filter(e => !e.format).map(e => e.show)
+  const result = new Map<number, Release>()
+  const add = (s: Show) => {
+    if (skip.has(s.id) || result.has(s.id) || compilation(s) ||
+        /剧场版|劇場版|番外|外传|外傳|小剧场|短篇|广告|コラボ|×|\b(?:OVA|OAD|SP|PV|CM|Recap)\b/i.test(s.title)) return
+    if (s.kind && !serial(s)) return
+    result.set(s.id, release(s))
+  }
+  for (const show of rows) add(show)
+  if (intent.id) {
+    const catalog = new Map(shows.map(s => [s.id, s]))
+    for (const { id } of indexedTitles(intent)) {
+      const show = catalog.get(id) ?? indexedRelease(id)
+      if (show) add(show)
+    }
+  }
+  return [...result.values()].slice(0, 8)
+}
+
 type Preview = {
   ordinary: Show[]
+  keyword: string
   candidates: Show[]
   total: number
   next?: Promise<Show[] | undefined>
@@ -26,7 +51,8 @@ type Preview = {
 export async function seriesFor(title: string, signal: AbortSignal, load = publicCatalog,
   preview?: Preview): Promise<Series | undefined> {
   const intent = searchIntent(title)
-  const local = index.get(intent.id ?? -1)
+  const numberedTitles = [...indexedSeasons(intent.keyword)]
+  const local = indexedRelease(intent.id ?? -1)
   const timeout = preview?.timeout ?? AbortSignal.timeout(3200)
   let partial = false
   async function read<T>(action: string, args: Record<string, unknown>): Promise<T | undefined> {
@@ -43,7 +69,24 @@ export async function seriesFor(title: string, signal: AbortSignal, load = publi
     }
   }
   const query = { q: intent.keyword, sort: 'match', limit: preview ? searchPageSize : 60 }
-  const found = await read<{ items: Show[]; total: number }>('search', query)
+  const firstPage = async () => {
+    const deadline = AbortSignal.any([signal, preview?.searchDeadline ?? timeout])
+    try {
+      const first = await firstSearchPage(title, intent, deadline, async (q, pending) => {
+        const args = { ...query, q }
+        const fetch = () => metadata('search', args, {}, (url, init) =>
+          load(url, { ...init, signal: AbortSignal.any([pending, deadline]) })) as Promise<SearchPage>
+        return (load === publicCatalog ? cache('series:search' + JSON.stringify(args), fetch) : fetch()) as Promise<SearchPage>
+      })
+      query.q = first.keyword
+      if (preview) preview.keyword = first.keyword
+      return first.page
+    } catch {
+      signal.throwIfAborted()
+      partial = true
+    }
+  }
+  const found = await firstPage()
   const page = found?.items ?? []
   preview?.ordinary.push(...page.slice(0, searchPageSize).filter(valid))
   const byId = new Map(page.filter(valid).map(s => [s.id, s]))
@@ -78,11 +121,14 @@ export async function seriesFor(title: string, signal: AbortSignal, load = publi
     else if (hit.matches && /^(剧场版|OVA|OAD|SP|特别篇|电影)$/.test(hit.show.kind))
       extras.set(hit.show.id, project(hit.show))
   }
-  for (const { id, title, season } of indexedSeasons(intent.keyword)) {
-    const show = byId.get(id) ?? index.get(id)
-    if (show && !serial(show)) continue
-    if (!show && [...main.values()].some(m => m.season === season)) continue
-    add(show ?? { id, title, kind: '', date: '', eps: 0, tags: [], cover: '', original: '' }, season)
+  for (const { id, season } of numberedTitles) {
+    if (main.has(id) || [...main.values()].some(m => m.season === season)) continue
+    const show = byId.get(id) ?? indexedRelease(id)
+    if (!show || !serial(show) || compilation(show)) continue
+    // A part may be marketed as a new season under one of its aliases.
+    if (searchHits([show], intent, 'match')[0]?.season !== season) continue
+    if (!byId.has(id)) partial = true
+    add(show, season)
   }
 
   const details = async (id: number) => {
@@ -139,9 +185,12 @@ export async function seriesFor(title: string, signal: AbortSignal, load = publi
       /^(Part\.?\s*\d+|完结篇|完結編)/i.test(entry.show.title.slice(r.show.title.length).trim()))
     if (parent) entry.season = parent.season
   }
-  const seasonCount = entries.every(r => r.season) ? new Set(entries.map(r => r.season)).size : 0
+  const named = entries.some(e => e.season > 1 && !/第\s*[\d一二三四五六七八九十]+\s*[季期]|season/i.test(e.show.title))
+  const seasonCount = !named && entries.every(r => r.season) ? new Set(entries.map(r => r.season)).size : 0
+  const related = relatedReleases(intent, [...byId.values()], new Set([...main.keys(), ...extras.keys()]))
   return {
     main: entries, seasonCount, extras: [...extras.values()].sort(byDate),
+    ...(related.length && { related }),
     partial: partial || queue.length > 0 || entries.some(r => !r.show.kind),
   }
 }
@@ -177,9 +226,11 @@ export type Lookup = {
 export async function lookupSeries(title: string, signal: AbortSignal, load = publicCatalog): Promise<Lookup> {
   const intent = searchIntent(title)
   // Allow slow first connections without extending the follow-up crawl.
-  const bounded = AbortSignal.any([signal, AbortSignal.timeout(4500)])
+  const known = intent.id && indexedTitles(intent).length >= 2
+  const budget = known ? 1150 : 4500
+  const bounded = AbortSignal.any([signal, AbortSignal.timeout(budget)])
   const preview: Preview = {
-    candidates: [], ordinary: [], total: 0, searchDeadline: bounded, timeout: AbortSignal.timeout(2400),
+    candidates: [], ordinary: [], keyword: intent.keyword, total: 0, searchDeadline: bounded, timeout: AbortSignal.timeout(Math.min(budget, 2400)),
   }
   const tag = title.trim()
   let tagTotal = 0
@@ -223,7 +274,7 @@ export async function lookupSeries(title: string, signal: AbortSignal, load = pu
   // A timed-out prefetch leaves page two for the background reader.
   const titleOffset = searchPageSize * (second ? 2 : 1)
   const sources = [
-    { query: { q: intent.keyword, sort: 'match', limit: searchPageSize }, offset: titleOffset, total: preview.total },
+    { query: { q: preview.keyword, sort: 'match', limit: searchPageSize }, offset: titleOffset, total: preview.total },
     { query: tagQuery, offset: searchPageSize, total: tagTotal },
   ].filter(s => s.offset < s.total)
 
