@@ -2,7 +2,7 @@
   <img src="public/icon-192.png" width="92" alt="番映图标">
   <h1>番映 · Kazumi Web</h1>
   <p>基于 <a href="https://github.com/Predidit/Kazumi">Kazumi</a> 开发的非官方 Web 番剧播放器</p>
-  <a href="#web-版的改进">功能</a> · <a href="#界面展示">界面展示</a> · <a href="#快速开始">快速开始</a> · <a href="docs/deployment.md">自部署</a> · <a href="#go-后端和性能对比">Go 性能对比</a> · <a href="#启用-ai-找番">配置 AI</a> · <a href="https://github.com/mzssbqd/kazumi-web/releases">下载源码</a> · <a href="docs/project-structure.md">开发导览</a>
+  <a href="#web-版的改进">功能</a> · <a href="#界面展示">界面展示</a> · <a href="#快速开始">快速开始</a> · <a href="docs/deployment.md">自部署</a> · <a href="#启用-ai-找番">配置 AI</a> · <a href="https://github.com/mzssbqd/kazumi-web/releases">下载源码</a> · <a href="docs/project-structure.md">开发导览</a>
 </div>
 
 在 iOS 上安装 Kazumi 有点麻烦。我想在 iPhone 和 iPad 上打开 Safari 就能追番，于是做了番映（FanYing）。
@@ -77,48 +77,6 @@ npm run admin -- --host my-server
 
 浏览器会自动打开后台。使用期间保持终端打开，结束时按 `Ctrl+C` 关闭隧道。
 
-## Go 后端和性能对比
-
-从 v1.0.0 起，可以用 Go 运行网页服务、视频中转、HLS 播放列表重写、弹幕和账号同步。已有的 Node.js 启动命令继续可用。感谢 [#1](https://github.com/mzssbqd/kazumi-web/issues/1) 提出的建议。
-
-[下载完整 Excel 性能对比表](docs/backend-performance.xlsx?raw=1) · [测试方法与复测命令](docs/project-structure.md#后端性能测试) · [Go 自部署](docs/deployment.md#使用-go-后端)
-
-在 Apple M1 Pro 上，用 v1.0.0 公开源码对照测试 72 个场景，每个场景交替运行 9 轮。两版各完成 **729,342 次操作，全部成功**。逐场景计算 Go 与 Node.js 的吞吐量之比，中位数为 **2.68 倍**。Go 在 70 个场景的 P95 延迟更低。
-
-| v1.0.0 实测 | Node.js | Go |
-| --- | ---: | ---: |
-| 冷启动到首次响应，中位数 | 168.26 ms | 41.02 ms |
-| 启动后常驻内存 | 114.59 MiB | 30.08 MiB |
-| 首次重写 600 段 HLS 清单，P95 | 8.90 ms | 2.38 ms |
-| 32 路并发读取 64 KiB，P95 | 10.84 ms | 2.28 ms |
-| 中转 2 MiB 视频，P95 | 20.46 ms | 8.38 ms |
-| 起播组合请求，P95 | 23.32 ms | 9.82 ms |
-| 编辑个人资料，P95 | 6.96 ms | 7.03 ms |
-| 备份片单，P95 | 7.27 ms | 8.07 ms |
-
-P95 表示约 95% 的操作在这个时间内完成。表中取每轮 P95 的中位数。起播测试包含播放列表、视频首段、作品详情和弹幕，使用本地模拟源。实际播放还受网络、设备和片源影响。
-
-编辑和备份在主测中稍慢，单独加测 21 轮时 Go 又略快。首轮冷启动也有差异，Go 用了 563 ms，Node.js 用了 213 ms。Excel 保留了各轮数据。
-
-<details>
-<summary>查看早期 Linux ARM64 单核测试结果</summary>
-
-下面是 0.5.0 开发版在 Linux ARM64 虚拟机上的测试。两个后端轮流使用同一个 CPU 核心，客户端和模拟上游在另一核心上运行。每项取 15 轮中位数。
-
-| 指标 | Node.js | Go |
-| --- | ---: | ---: |
-| 冷启动 | 323.66 ms | 39.72 ms |
-| 启动后常驻内存 | 103.31 MiB | 24.63 MiB |
-| 首次重写 600 段 HLS 清单，P95 | 21.34 ms | 5.99 ms |
-| 32 路并发读取 64 KiB，P95 | 29.60 ms | 5.96 ms |
-| 中转 2 MiB 视频，P95 | 48.83 ms | 23.16 ms |
-| 起播组合请求，P95 | 60.74 ms | 22.89 ms |
-| 成功操作数 | 1,929,555 / 1,929,555 | 1,929,555 / 1,929,555 |
-
-另一次限额容器测试中，Go 读取登录页的吞吐量低了 2.3%。完整表格也列出了在线请求失败和测试条件。
-
-</details>
-
 ## 界面展示
 
 管理后台截图来自 v0.5.0，其余截图来自 v0.4.0。账号、统计数据、观看记录和视频源均为示例。点击图片可查看大图。
@@ -191,17 +149,6 @@ npm start
 
 打开 [http://127.0.0.1:4173](http://127.0.0.1:4173)。本机服务默认只接受这台电脑的连接。下次启动只需要在项目目录执行 `npm start`。
 
-### 用 Go 启动本机版
-
-准备 Go 1.25 或更高版本。在上面的仓库目录完成 `npm ci` 后，执行以下命令。已运行 Node.js 网页服务时，请先停止它，或用 `PORT` 改端口。
-
-```sh
-npm run go:build
-npm run go:start
-```
-
-构建需要 Node.js 24。生成的 `.local/kazumi`（Windows 上是 `.local/kazumi.exe`）内置网页，可复制到相同系统和架构的电脑直接运行。启动后访问 [http://127.0.0.1:4173](http://127.0.0.1:4173)。动态解析需安装 Chrome 或 Chromium，AI 找番使用单独的 Node.js 服务。
-
 ### 播放第一段视频
 
 - **本地文件**　在本机版的「打开视频」页面选择电脑上的视频文件。文件由浏览器直接读取。
@@ -226,7 +173,7 @@ npm run ai
 KAZUMI_AI=1 npm start
 ```
 
-使用 Go 时，在第二个终端把 `npm start` 换成 `npm run go:start`。Windows PowerShell 用户在第二个终端依次运行 `$env:KAZUMI_AI = "1"` 和 `npm start`。
+Windows PowerShell 用户在第二个终端依次运行 `$env:KAZUMI_AI = "1"` 和 `npm start`。
 
 打开「设置 → AI 设置」，填写公网 HTTPS API 地址、API Key 和模型名称。服务需兼容 OpenAI Chat Completions，模型需支持工具调用和 JSON 输出。**测试连接和对话可能产生费用。** 测试通过后点击「保存设置」。
 
@@ -245,7 +192,7 @@ KAZUMI_AI=1 npm start
 
 ## 开发与测试
 
-前端使用 React、TypeScript 和 Vite。页面从 [src/main.tsx](src/main.tsx) 启动。后端入口分别为 [server/index.ts](server/index.ts) 和 [backend/main.go](backend/main.go)。模块分工、启动流程和测试依赖见[项目结构](docs/project-structure.md)。
+前端使用 React、TypeScript 和 Vite，服务端使用 Node.js。页面从 [src/main.tsx](src/main.tsx) 启动，本机接口从 [server/index.ts](server/index.ts) 进入。模块分工、启动流程和测试依赖见[项目结构](docs/project-structure.md)。
 
 ```sh
 npm run dev           # 在本机开发
