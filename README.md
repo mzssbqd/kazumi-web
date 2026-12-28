@@ -2,7 +2,7 @@
   <img src="public/icon-192.png" width="92" alt="番映图标">
   <h1>番映 · Kazumi Web</h1>
   <p>基于 <a href="https://github.com/Predidit/Kazumi">Kazumi</a> 开发的非官方 Web 番剧播放器</p>
-  <a href="#界面展示">界面展示</a> · <a href="#快速开始">快速开始</a> · <a href="docs/deployment.md">自部署</a> · <a href="#启用-ai-找番">配置 AI</a> · <a href="https://github.com/mzssbqd/kazumi-web/releases">下载源码</a> · <a href="docs/project-structure.md">开发导览</a>
+  <a href="#web-版的改进">功能</a> · <a href="#界面展示">界面展示</a> · <a href="#快速开始">快速开始</a> · <a href="docs/deployment.md">自部署</a> · <a href="#启用-ai-找番">配置 AI</a> · <a href="https://github.com/mzssbqd/kazumi-web/releases">下载源码</a> · <a href="docs/project-structure.md">开发导览</a>
 </div>
 
 在 iOS 上安装 Kazumi 有点麻烦。我想在 iPhone 和 iPad 上打开 Safari 就能追番，于是做了番映（FanYing）。
@@ -11,7 +11,7 @@
 
 ## Web 版的改进
 
-[番剧时间轴与 AI 找番](#1-番剧时间轴与-ai-找番) · [多源弹幕](#2-多源弹幕) · [一键加源与自动换源](#3-一键加源与自动换源) · [首页推荐与多端适配](#4-首页推荐与多端适配) · [个人主页](#5-个人主页)
+[番剧时间轴与 AI 找番](#1-番剧时间轴与-ai-找番) · [多源弹幕](#2-多源弹幕) · [一键加源与自动换源](#3-一键加源与自动换源) · [首页推荐与多端适配](#4-首页推荐与多端适配) · [个人主页](#5-个人主页) · [管理后台](#6-自部署管理后台)
 
 ### 1. 番剧时间轴与 AI 找番
 
@@ -61,13 +61,29 @@
 
 点封面右上角的「主页样式」可切换到**海风展柜**或**屋顶放映室**。浏览器会为每个账号记住上次选择。[对比手机端三种样式](#追番手帐海风展柜与屋顶放映室)
 
+### 6. 自部署管理后台
+
+从 **v0.5.0** 起，想和朋友共用站点时，你可以在后台直接创建账号，也可以把一次性邀请链接发给对方，让对方自己设置登录名和密码。每个人都有独立的番单、观看进度和个人主页。
+
+[![站点概览显示成员数、在线人数、今日访问、视频中转流量、近七天趋势和各项服务状态](docs/screenshots/desktop-admin-home.webp)](docs/screenshots/desktop-admin-home.webp)
+
+在[成员管理](docs/screenshots/desktop-admin-members.webp)里可以重置密码、停用账号或调整 AI 权限。设备遗失时，可以在「登录会话」里让那台设备退出。后台还能查看操作日志、导出近 7 天或 30 天的统计数据、监控服务器资源，以及发布公告、设置邀请期限和视频中转策略。
+
+**后台默认关闭**，关闭时播放器不发送后台统计事件。后台与个人主页分开，只有具备相应 SSH 权限的管理员才能打开。按[部署说明](docs/deployment.md#可选的-ssh-账号后台)启用后，在自己电脑的项目目录运行以下命令，将 `my-server` 换成 SSH 别名或 `用户名@主机名`。
+
+```sh
+npm run admin -- --host my-server
+```
+
+浏览器会自动打开后台。使用期间保持终端打开，结束时按 `Ctrl+C` 关闭隧道。
+
 ## 界面展示
 
-截图均来自番映 v0.4.0，点击可查看大图。账号、观看记录和视频源均为示例。
+管理后台截图来自 v0.5.0，其余截图来自 v0.4.0。账号、统计数据、观看记录和视频源均为示例。点击图片可查看大图。
 
 ### 电脑端
 
-[每日精选](docs/screenshots/desktop-home.webp) · [番剧时间轴](docs/screenshots/desktop-search.webp) · [多源弹幕](docs/screenshots/desktop-player.webp) · [规则仓库](docs/screenshots/desktop-rules.webp) · [追番手帐](docs/screenshots/desktop-journal.webp)
+[每日精选](docs/screenshots/desktop-home.webp) · [番剧时间轴](docs/screenshots/desktop-search.webp) · [多源弹幕](docs/screenshots/desktop-player.webp) · [规则仓库](docs/screenshots/desktop-rules.webp) · [追番手帐](docs/screenshots/desktop-journal.webp) · [站点概览](docs/screenshots/desktop-admin-home.webp) · [成员管理](docs/screenshots/desktop-admin-members.webp)
 
 ### 手机端
 

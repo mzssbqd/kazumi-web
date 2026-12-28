@@ -92,6 +92,7 @@ test('renaming a login preserves its private scope, library and recovery points 
   const session = await login(second)
   const current = await profile(session, read)
   assert.equal(current.username, second)
+  assert.equal(current.activity, undefined)
   assert.equal(current.scope, scope)
   assert.deepEqual(current.data, data(30))
   assert.equal(current.backups.length, 1)

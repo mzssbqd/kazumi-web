@@ -17,11 +17,15 @@ kazumi-web/
 │   ├── ask/                           对话服务、公开作品检索和系列整理
 │   ├── index.ts、hosting.ts           网页服务、接口分发与请求来源检查
 │   ├── login.ts、profile-api.ts       登录会话与账号资料接口
+│   ├── admin.ts、members.ts           SSH 管理后台、成员登录与邀请注册
+│   ├── operations.ts                  会话、统计、监控、日志和站点设置
 │   ├── profiles.ts                    账号隔离、持久化与恢复点
 │   ├── metadata.ts、network.ts         作品资料、请求校验与 WebDAV
 │   └── media.ts、danmaku.ts           媒体中转与弹幕查询
 ├── assets/shaders/、public/           着色器、图标、字体和许可
 ├── scripts/                           服务端打包和分集索引生成
+│   └── admin.mjs                      本机 SSH 隧道与浏览器启动器
+├── compose.admin.yaml                 可选的管理后台配置
 ├── compose.server.yaml、login.caddy   容器与 HTTPS 网关模板
 ├── compose.ai.yaml                    可选的 AI 检索服务配置
 ├── test/                              单元测试、示例规则与浏览器回归

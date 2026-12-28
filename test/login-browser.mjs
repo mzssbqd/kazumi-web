@@ -2,9 +2,9 @@
 import { strict as assert } from 'node:assert'
 import { execFileSync, spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { readFileSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { request } from 'node:https'
-import { createServer as createProxy } from 'node:http'
+import { request as httpRequest, createServer as createProxy } from 'node:http'
 import { connect, createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -26,6 +26,8 @@ const env = {
   XDG_DATA_HOME: dir,
   KAZUMI_PUBLIC_ORIGIN: origin,
   KAZUMI_RUN_DIR: dir,
+  KAZUMI_ADMIN_DIR: dir,
+  KAZUMI_GATEWAY_USERS: 'fixture,fixture-two',
   KAZUMI_AI: '1',
   KAZUMI_AI_SECRET: 'ac'.repeat(32),
   KAZUMI_AI_DIR: dir,
@@ -183,8 +185,172 @@ async function checkDelayedIdentity() {
   console.log('Delayed profile, identity and main module responses remain isolated after account changes and logout')
 }
 
+// Simulate the SSH tunnel without binding the user's actual local admin port.
+async function accountPanel() {
+  const page = await browser.newPage({ viewport: { width: 1260, height: 840 } })
+  page.setDefaultTimeout(8000)
+  const url = 'http://127.0.0.1:25775'
+  await page.route(url + '/**', async route => {
+    const input = route.request()
+    const req = httpRequest({
+      method: input.method(), path: new URL(input.url()).pathname, socketPath: join(dir, 'accounts.sock'),
+      headers: { ...await input.allHeaders(), host: '127.0.0.1:25775' },
+    })
+    const response = once(req, 'response')
+    req.end(input.postDataBuffer())
+    const [res] = await response
+    const chunks = []
+    for await (const chunk of res) chunks.push(chunk)
+    await route.fulfill({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks) })
+  })
+  await page.goto(url + '/#' + readFileSync(join(dir, 'ticket'), 'utf8'))
+  await page.getByText('SSH 已连接').waitFor()
+  assert.equal(page.url(), url + '/')
+  const nav = key => page.locator('nav [data-value="' + key + '"]').click()
+  const shot = async key => {
+    if (process.env.ADMIN_SHOTS) await page.screenshot({ path: join(process.env.ADMIN_SHOTS, key + '.png'), fullPage: true })
+  }
+  await shot('overview')
+  await page.locator('#actions [data-op=create]').click()
+  await page.locator('#name').fill('fixture3')
+  await page.locator('#password').fill(password)
+  await page.locator('#save').click()
+  await page.locator('#members').getByText('fixture3').waitFor()
+  await page.locator('[data-op=edit]').click()
+  await page.locator('dialog [name=note]').fill('测试成员')
+  await page.locator('#save').click()
+  await page.getByText('测试成员',{exact:true}).waitFor()
+  await page.locator('[data-op=disable]').click()
+  await page.locator('#save').click()
+  await page.getByText('已停用',{exact:true}).waitFor()
+  await page.locator('[data-op=enable]').click()
+  await page.locator('#save').click()
+  await page.locator('[data-op=disable]').waitFor()
+  await shot('members')
+  await nav('settings')
+  await page.locator('[name=announcement]').fill('测试公告 <hello>')
+  await page.getByText('保存设置').click()
+  await page.getByText('站点设置已保存').waitFor()
+  await shot('settings')
+  await page.locator('[name=relay]').uncheck()
+  await page.locator('[name=ai]').uncheck()
+  await page.getByText('保存设置').click()
+  await page.getByText('站点设置已保存').waitFor()
+  await http('/api/stream',403,{origin,authorization:basic,'content-type':'application/json','x-kazumi':'web'},'{}')
+  await page.locator('[name=relay]').check()
+  await page.locator('[name=ai]').check()
+  await page.getByText('保存设置').click()
+  await page.getByText('站点设置已保存').waitFor()
+  await nav('invites')
+  await page.locator('#invite').click()
+  await page.locator('#link').waitFor()
+  const revoked = await page.locator('#link').inputValue()
+  await page.getByText('撤销', { exact: true }).click()
+  await page.locator('#save').click()
+  await page.locator('#link').waitFor({ state: 'hidden' })
+  const guest = await browser.newPage()
+  guest.setDefaultTimeout(8000)
+  await guest.goto(revoked)
+  await guest.getByText(/邀请已使用/).waitFor()
+  await page.locator('#invite').click()
+  await page.locator('#link').waitFor()
+  const link = await page.locator('#link').inputValue()
+  assert.ok(link.startsWith(origin + '/login?join#') && link !== revoked)
+  await guest.goto(link)
+  await guest.getByRole('button', { name: '注册并登录' }).waitFor()
+  await guest.goto(origin + '/login')
+  await guest.getByText('测试公告 <hello>',{exact:true}).waitFor()
+  await guest.locator('#username').fill('fixture3')
+  await guest.locator('#password').fill(password)
+  await guest.locator('button[type=submit]').click()
+  // Exercise the built player listener with and without the server's opt-in flag.
+  async function playerEvents() {
+    await guest.waitForFunction(() => document.documentElement.dataset.profile && document.querySelector('#server-account'))
+    return guest.evaluate(() => {
+      const events = []
+      const original = window.fetch
+      window.fetch = (url, init) => {
+        if (url !== '/login?activity') return original(url, init)
+        events.push(JSON.parse(init.body))
+        return Promise.resolve(new Response())
+      }
+      const stage = document.createElement('div')
+      stage.className = 'stage'
+      const video = stage.appendChild(document.createElement('video'))
+      document.body.append(stage)
+      const play = () => video.dispatchEvent(new Event('playing'))
+      play()
+      Object.defineProperty(navigator, 'doNotTrack', { value: '1', configurable: true })
+      play()
+      delete navigator.doNotTrack
+      Object.defineProperty(navigator, 'globalPrivacyControl', { value: true, configurable: true })
+      play()
+      delete navigator.globalPrivacyControl
+      const key = 'kazumi:prefs:' + document.documentElement.dataset.profile
+      const saved = localStorage.getItem(key)
+      localStorage.setItem(key, JSON.stringify({ privateMode: true }))
+      play()
+      if (saved === null) localStorage.removeItem(key)
+      else localStorage.setItem(key, saved)
+      stage.remove()
+      window.fetch = original
+      return events
+    })
+  }
+  assert.deepEqual(await playerEvents(), [{ event: 'play' }])
+  await guest.addInitScript(() => {
+    const original = window.fetch
+    window.fetch = async (url, init) => {
+      const response = await original(url, init)
+      if (url !== '/api/profile' || !response.ok) return response
+      const body = await response.json()
+      delete body.activity
+      return Response.json(body)
+    }
+  })
+  await guest.reload()
+  assert.deepEqual(await playerEvents(), [])
+  await nav('sessions')
+  await page.locator('#refresh').click()
+  await page.locator('[data-op=disconnect]').waitFor()
+  await shot('sessions')
+  await page.locator('[data-op=disconnect]').click()
+  await page.locator('#save').click()
+  await page.getByText('没有有效的网站登录会话。').waitFor()
+  await guest.reload()
+  await guest.waitForURL(u => u.pathname === '/login')
+  await guest.close()
+  await nav('stats')
+  await page.getByText('30 天',{exact:true}).click()
+  await page.locator('#metric').selectOption('logins')
+  const download = page.waitForEvent('download')
+  await page.getByText('导出 CSV').click()
+  assert.match((await download).suggestedFilename(),/使用统计.*csv/)
+  await shot('stats')
+  await nav('monitor')
+  await shot('monitor')
+  await nav('audit')
+  await page.locator('#query').fill('结束单个')
+  await page.getByText('结束单个会话').waitFor()
+  await nav('invites')
+  if (process.env.ADMIN_SHOTS) await page.screenshot({ path: join(process.env.ADMIN_SHOTS, 'panel.png') })
+  await page.setViewportSize({ width: 320, height: 640 })
+  assert.ok(await page.evaluate(() => document.body.scrollWidth <= innerWidth))
+  await shot('narrow')
+  for (const key of ['home','members','stats','monitor','settings','audit','sessions']) {
+    await nav(key)
+    assert.ok(await page.evaluate(() => document.body.scrollWidth <= innerWidth), key + ' overflows')
+    if (key === 'home') await shot('mobile-home')
+  }
+  await page.locator('#exit').click()
+  await page.getByText(/已退出。请通过 SSH/).waitFor()
+  await page.close()
+  console.log('Private SSH panel, manual account login, invitation creation and revocation passed')
+  return link
+}
+
 // WebKit has no Chromium host resolver rules. Tunnel only the fixture origin to local Caddy.
-async function mobileLogin() {
+async function mobileLogin(invite) {
   const proxy = createProxy((_, res) => res.writeHead(403).end())
   proxy.on('connect', (req, client, head) => {
     if (req.url !== host + ':443') return client.destroy()
@@ -201,8 +367,25 @@ async function mobileLogin() {
   let mobile
   try {
     mobile = await webkit.launch({ proxy: { server: 'http://127.0.0.1:' + proxy.address().port } })
+    const guest = await mobile.newPage({ ...devices['iPhone 15'], ignoreHTTPSErrors: true })
+    guest.setDefaultTimeout(9000)
+    await guest.goto(invite)
+    await guest.getByRole('button', { name: '注册并登录' }).waitFor()
+    assert.equal(guest.url(), origin + '/login?join')
+    await guest.locator('.art img').evaluate(image => image.decode())
+    if (process.env.ADMIN_SHOTS) await guest.screenshot({ path: join(process.env.ADMIN_SHOTS, 'join.png') })
+    await guest.locator('#username').fill('fixture4')
+    await guest.locator('#password').fill(password)
+    await guest.locator('button[type=submit]').click()
+    await guest.locator('#server-account').waitFor({ state: 'attached' })
+    await guest.locator('.bottom-nav [href="#/my"]').click()
+    await guest.getByRole('heading', { name: 'fixture4' }).waitFor()
+    assert.equal(await guest.getByText('管理后台').count(), 0)
+    await guest.close()
     const page = await mobile.newPage({ ...devices['iPhone 15'], ignoreHTTPSErrors: true })
     page.setDefaultTimeout(10000)
+    await page.goto(invite)
+    await page.getByText(/邀请已使用/).waitFor()
     await page.goto(origin + '/')
     await page.getByLabel('账号', { exact: true }).fill('fixture')
     await page.getByLabel('密码', { exact: true }).fill(password)
@@ -313,7 +496,6 @@ try {
   console.log(
     'Anonymous pages, data, media, private endpoints, legacy Basic and cross-origin rejection passed',
   )
-  await mobileLogin()
 
   // Route the reserved example name to our test listener. Do not install the test CA.
   browser = await chromium.launch({
@@ -327,6 +509,9 @@ try {
       '--ignore-certificate-errors',
     ],
   })
+  const invite = await accountPanel()
+  await mobileLogin(invite)
+  assert.ok(!logs.includes(new URL(invite).hash.slice(1)))
   await checkDelayedIdentity()
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } })
   context.setDefaultTimeout(7500)

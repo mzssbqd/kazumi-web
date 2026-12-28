@@ -11,6 +11,8 @@ export async function profileRequest(
   verifiedUser: () => string | undefined,
   store?: ReturnType<typeof profileStore>,
   binding?: { previous: string; current: string },
+  principal?: string,
+  activity = false,
 ) {
   const reply = (status: number, data: unknown) => {
     res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'private, no-store' })
@@ -44,12 +46,12 @@ export async function profileRequest(
     } catch {
       throw new ServiceError('请求格式有误')
     }
-    const owner = binding?.current === user ? binding.previous : user
+    const owner = principal ?? (binding?.current === user ? binding.previous : user)
     if (body?.op === 'identity' && Object.keys(body).length === 1)
       return reply(200, { scope: profileScope(owner) })
     const result = await store(owner, body)
     if (!verifiedUser()) throw new ServiceError('请重新登录', 401)
-    reply(200, result.unchanged ? result : { ...result, username: user })
+    reply(200, result.unchanged ? result : { ...result, username: user, ...(activity && { activity: true }) })
   } catch (e) {
     if (e instanceof ServiceError) reply(e.status, { error: e.message })
     else reply(503, { error: '暂时无法访问服务器资料' })

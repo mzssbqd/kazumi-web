@@ -2,11 +2,12 @@
   "name": "fanying",
   "private": true,
   "type": "module",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "engines": {
     "node": ">=24"
   },
   "scripts": {
+    "admin": "node scripts/admin.mjs",
     "dev": "node server/index.ts --watch",
     "ai": "node server/ask/service.ts",
     "start": "node server/index.ts",

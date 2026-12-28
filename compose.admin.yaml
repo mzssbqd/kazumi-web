@@ -1,0 +1,11 @@
+# SSH-only account management. Never mount this directory into the HTTPS gateway.
+services:
+  web:
+    environment:
+      KAZUMI_ADMIN_DIR: /run/fanying-admin
+      KAZUMI_GATEWAY_USERS: ${KAZUMI_GATEWAY_USERS:?Reserve all existing Caddy login names}
+    volumes:
+      - type: bind
+        source: ${KAZUMI_ADMIN_DIR:?Set a dedicated private admin socket directory}
+        target: /run/fanying-admin
+        bind: {create_host_path: false}

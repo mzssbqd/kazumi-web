@@ -18,6 +18,7 @@ import { createSession, relay } from './media.ts'
 import { siteOrigin, checkSiteRequest, publicCatalog } from './hosting.ts'
 import { dailyCatalog } from './daily.ts'
 import { dayMs, dayNumber } from '../src/data/daily.ts'
+import type { operations } from './operations.ts'
 import { gateAsk, enabled } from './ask-api.ts'
 
 const daily = dailyCatalog()
@@ -176,6 +177,7 @@ async function handle(
   pairing?: Pairing,
   origin?: string,
   unix = false,
+  ops?: ReturnType<typeof operations>,
 ) {
   if (origin) checkSiteRequest(req, origin, unix)
   else if (!pairing && !validHost(req.headers.host)) throw new ServiceError('仅允许本机访问', 403)
@@ -190,6 +192,8 @@ async function handle(
       " https: http: blob:; media-src 'self' blob: https: http:; worker-src 'self' blob:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'",
   )
   if (pairing && (await pairing.gate(req, res, path))) return
+  if (ops && !ops.policy().relay && (path === '/api/stream' || path.startsWith('/media/')))
+    throw new ServiceError('管理员已暂停视频中转，请尝试直连。',403)
   if (path.startsWith('/api/')) {
     const expected = origin ?? pairing?.origin ?? 'http://' + req.headers.host
     if (
@@ -202,18 +206,31 @@ async function handle(
       if (origin || pairing) throw new ServiceError('请通过登录服务检索', 403)
       return localAsk(req, res, expected, 'local')
     }
-    return respond(res, await api(req, path.slice(5), !!origin, !!pairing), 200, path === '/api/danmaku')
+    const value = await api(req, path.slice(5), !!origin, !!pairing)
+    if (path === '/api/capabilities' && ops && !ops.policy().ai) return respond(res, { ...value, ai: false })
+    return respond(res, value, 200, path === '/api/danmaku')
   }
   if (!['GET', 'HEAD'].includes(req.method || '')) throw new ServiceError('不支持的操作', 405)
   if (path.startsWith('/media/')) return relay(req, res, path)
   return staticFile(req, res, path)
 }
-export function makeServer(config?: { tls: ServerOptions; pairing: Pairing } | { origin: string }) {
+export function makeServer(config?: { tls: ServerOptions; pairing: Pairing } | { origin: string; ops?: ReturnType<typeof operations> }) {
   const origin = config && 'origin' in config ? siteOrigin(config.origin) : undefined
   const lan = config && 'tls' in config ? config : undefined
   const server = lan ? secureServer(lan.tls) : createServer()
   server.on('request', (req: IncomingMessage, res: ServerResponse) => {
-    handle(req, res, lan?.pairing, origin, !!origin && typeof server.address() === 'string').catch((e) => {
+    const ops = config && 'ops' in config ? config.ops : undefined
+    if (ops) {
+      const socket = req.socket
+      const before = socket.bytesWritten
+      const relayRequest = req.url?.startsWith('/media/')
+      res.once('close', () => {
+        ops.count('requests')
+        if (res.statusCode >= 500) ops.count('faults')
+        if (relayRequest) ops.count('relay', Math.max(0,socket.bytesWritten - before))
+      })
+    }
+    handle(req, res, lan?.pairing, origin, !!origin && typeof server.address() === 'string', ops).catch((e) => {
       if (res.destroyed) return
       if (res.headersSent) return res.destroy()
       if (e instanceof ServiceError) respond(res, { error: e.message }, e.status)

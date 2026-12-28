@@ -4,6 +4,7 @@ import { emptyPersonal, validPersonal, type Personal } from './personal.ts'
 export type Profile = {
   unchanged?: false
   username?: string
+  activity?: boolean
   scope: string
   revision: number
   generation: number

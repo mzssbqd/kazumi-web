@@ -1,5 +1,5 @@
 // Loaded only by the private server build. The shared Sites and LAN clients have no account UI.
-import { account as sync, bindProfile } from '../src/data/account.ts'
+import { account as sync, bindProfile, firstProfile } from '../src/data/account.ts'
 
 const logout = document.createElement('button')
 logout.textContent = '退出登录'
@@ -70,3 +70,31 @@ addEventListener('pageshow', (e) => {
 })
 document.addEventListener('visibilitychange', check)
 setInterval(check, 60000)
+
+// Report only aggregate player events. No title, URL, episode, query or playback position.
+const started = new WeakSet()
+const video = target => target instanceof HTMLVideoElement && target.isConnected && target.matches('.stage > video')
+function activity(event) {
+  const scope = root.dataset.profile
+  if (firstProfile?.activity !== true || firstProfile.scope !== scope || root.hidden || navigator.doNotTrack === '1' || navigator.globalPrivacyControl) return
+  try {
+    if (JSON.parse(localStorage.getItem('kazumi:prefs:' + scope) || '{}').privateMode) return
+  } catch { return }
+  void fetch('/login?activity', {
+    method: 'POST', mode: 'same-origin', cache: 'no-store', redirect: 'error', referrerPolicy: 'same-origin',
+    headers: { 'Content-Type': 'application/json', 'X-Kazumi': 'web' }, body: JSON.stringify({ event }),
+  }).catch(() => {})
+}
+document.addEventListener('playing', ({ target }) => {
+  if (!video(target)) return
+  const fresh = !started.has(target)
+  started.add(target)
+  activity(fresh ? 'play' : 'pulse')
+}, true)
+document.addEventListener('emptied', ({ target }) => started.delete(target), true)
+document.addEventListener('pause', ({ target }) => { if (started.has(target)) activity('stop') }, true)
+document.addEventListener('error', ({ target }) => { if (video(target)) activity('error') }, true)
+setInterval(() => {
+  if ([...document.querySelectorAll('video')].some(v => started.has(v) && !v.paused && !v.ended))
+    activity('pulse')
+}, 30000)
